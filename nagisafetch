@@ -1368,7 +1368,14 @@ def f_wm():
 
 def f_shell():
     sh = os.path.basename(os.environ.get("SHELL", ""))
-    return sh or "?", None
+    if sh:
+        return sh, None
+    # $SHELL 未设置时（如 alpine 容器的非登录 sh）从父进程反推；
+    # 只接受已知 shell 名，避免父进程是包装命令时误报。
+    comm = read_file(f"/proc/{os.getppid()}/comm")
+    if comm in ("sh", "bash", "dash", "ash", "zsh", "fish", "ksh", "csh", "tcsh"):
+        return comm, None
+    return "?", None
 
 def f_term():
     if os.environ.get("KITTY_WINDOW_ID") or os.environ.get("KITTY_LISTEN_ON"):
