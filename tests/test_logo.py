@@ -12,6 +12,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -102,6 +103,50 @@ class DetectLogoTest(unittest.TestCase):
 
     def test_unknown_falls_back_to_linux(self):
         self.assertEqual(self._detect('ID="void"\n'), "linux")
+
+
+class ExplicitLogoTest(unittest.TestCase):
+    """命令行显式 --logo 必须压过 default-args 里的 --logo-image。
+
+    这两条是互相独立的参数。配置里写了图片 logo 后，用户再敲 --logo ubuntu，
+    图片依然会盖住字符 logo，看起来就像参数没生效。
+    """
+
+    def _run(self, argv):
+        with tempfile.TemporaryDirectory() as home:
+            cfg = pathlib.Path(home, ".config", "nagisafetch")
+            cfg.mkdir(parents=True)
+            (cfg / "default-args").write_text(
+                "--logo-image ~/.config/nagisafetch/nagisa.png --logo-image-width 22\n",
+                encoding="utf-8")
+            env = dict(os.environ, HOME=home, COLUMNS="100")
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--no-color"] + argv,
+                capture_output=True, text=True, env=env, timeout=60)
+
+    def test_explicit_logo_beats_default_image(self):
+        out = self._run(["--logo", "linux"])
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertNotIn("logo-image", out.stderr,
+                         "显式 --logo 时不该再走图片分支")
+        self.assertIn("✦", out.stdout, "应该画出字符 logo")
+
+    def test_logo_off_means_no_logo_at_all(self):
+        out = self._run(["--logo", "off"])
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertNotIn("logo-image", out.stderr)
+        # off 时文字应贴着左侧，不能被 logo 占位顶开
+        starts = [m.start() for l in out.stdout.splitlines()
+                  for m in [FIELD_RE.search(l)] if m]
+        self.assertTrue(starts, "没有解析到字段")
+        self.assertLess(max(starts), 6, f"off 后字段仍被顶开: {starts}")
+
+    def test_default_image_kept_when_logo_not_given(self):
+        # 没显式给 --logo 时，配置里的图片 logo 仍要生效（这里文件不存在，
+        # 所以观察点是它会尝试读取并回退）
+        out = self._run([])
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertIn("logo-image", out.stderr)
 
 
 class LogoTableTest(unittest.TestCase):

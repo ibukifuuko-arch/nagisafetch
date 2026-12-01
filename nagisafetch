@@ -2389,6 +2389,7 @@ def main():
     # 前置到 argv，用户显式参数在后会覆盖。文件不存在则无影响（AstrBot/Termux 不受牵连）。
     # 兼容旧路径 ~/.config/sysfetch/default-args（老用户升级不丢配置）。
     # Windows 额外认 %APPDATA%\nagisafetch\default-args（安装脚本写这里）
+    user_argv = sys.argv[1:]  # 记下用户真正敲的参数，后面判断 --logo 是否显式给过
     defaults_path = None
     _cands = ["~/.config/nagisafetch/default-args", "~/.config/sysfetch/default-args"]
     if IS_WIN and os.environ.get("APPDATA"):
@@ -2405,6 +2406,10 @@ def main():
     except Exception as e:
         print(f"default-args 读取失败，忽略: {e}", file=sys.stderr)
     args = ap.parse_args()
+    # 显式写了 --logo（包括 --logo off）就以它为准。default-args 里的 --logo-image
+    # 是另一条独立参数，会照样生效并把字符 logo 顶掉，用户会以为 --logo 没起作用。
+    if any(a == "--logo" or a.startswith("--logo=") for a in user_argv):
+        args.logo_image = None
     # 防止极端宽度参数令图片渲染申请过多内存；也不能比终端还宽——ansi 图片是
     # 普通文本，超过终端宽度会换行，整块图就碎了。
     try:
