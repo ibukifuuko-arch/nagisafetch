@@ -1,0 +1,108 @@
+"""Disk 字段的解析测试：多分区、去重、虚拟文件系统过滤。
+
+1.0.7 之前这个字段写死只 statvfs("/")，分区装在 /home 或别处的机器
+完全看不出另外几块盘的空间。
+"""
+
+import importlib.machinery
+import importlib.util
+import pathlib
+import types
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+LOADER = importlib.machinery.SourceFileLoader("nagisafetch_disk", str(ROOT / "nagisafetch"))
+SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
+nagisafetch = importlib.util.module_from_spec(SPEC)
+LOADER.exec_module(nagisafetch)
+
+# 覆盖几类真实情况：overlay 根、tmpfs、同一设备 bind mount、非白名单的 iso9660
+MOUNTS_TEXT = """\
+overlay / overlay rw,relatime 0 0
+proc /proc proc rw 0 0
+tmpfs /run tmpfs rw,nosuid 0 0
+/dev/sda2 / ext4 rw 0 0
+/dev/sda3 /home ext4 rw 0 0
+/dev/sda1 /boot vfat rw 0 0
+/dev/sda4 /mnt/data ext4 rw 0 0
+/dev/sda3 /var/lib/bind ext4 rw 0 0
+devtmpfs /dev devtmpfs rw 0 0
+/dev/sr0 /media/cdrom iso9660 ro 0 0
+"""
+
+DEV = {"/": 1, "/home": 2, "/boot": 3, "/mnt/data": 4,
+       "/var/lib/bind": 2, "/media/cdrom": 5}
+SIZE = {"/": 100, "/home": 50, "/boot": 1, "/mnt/data": 40,
+        "/var/lib/bind": 50, "/media/cdrom": 1}
+
+
+def fake_stat(path):
+    if path not in DEV:
+        raise OSError(2, "No such file or directory")
+    return types.SimpleNamespace(st_dev=DEV[path])
+
+
+def fake_statvfs(path):
+    blocks = SIZE.get(path, 1) * 1000
+    return types.SimpleNamespace(f_blocks=blocks, f_frsize=1024, f_bavail=blocks // 2)
+
+
+class DiskTest(unittest.TestCase):
+    def setUp(self):
+        fake_os = types.SimpleNamespace(stat=fake_stat, statvfs=fake_statvfs)
+        self._patches = [
+            mock.patch.object(nagisafetch, "os", fake_os),
+            mock.patch.object(nagisafetch, "read_file",
+                              side_effect=lambda p: MOUNTS_TEXT if "mounts" in p else ""),
+            mock.patch.object(nagisafetch, "is_termux", return_value=False),
+        ]
+        for p in self._patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self._patches:
+            p.stop()
+
+    def test_only_real_block_devices(self):
+        self.assertEqual(nagisafetch.real_mounts(),
+                         ["/", "/boot", "/home", "/mnt/data"])
+
+    def test_bind_mount_deduped_by_device(self):
+        # /var/lib/bind 和 /home 是同一个 /dev/sda3，只该留一处
+        self.assertNotIn("/var/lib/bind", nagisafetch.real_mounts())
+
+    def test_virtual_fs_skipped(self):
+        mounts = nagisafetch.real_mounts()
+        for junk in ("/proc", "/run", "/dev", "/media/cdrom"):
+            self.assertNotIn(junk, mounts)
+
+    def test_f_disk_returns_one_row_per_partition(self):
+        rows, pct = nagisafetch.f_disk()
+        self.assertIsNone(pct)
+        self.assertEqual([r[0] for r in rows],
+                         ["Disk (/)", "Disk (/boot)", "Disk (/home)", "Disk (/mnt/data)"])
+        # 每行都带自己的占用率
+        for _label, _val, p in rows:
+            self.assertAlmostEqual(p, 50.0, places=1)
+
+    def test_root_sorts_first(self):
+        rows, _ = nagisafetch.f_disk()
+        self.assertEqual(rows[0][0], "Disk (/)")
+
+
+class DiskFallbackTest(unittest.TestCase):
+    """没有真实块设备时（容器里 overlay 当根）不能把字段整个丢掉。"""
+
+    def test_falls_back_to_slash(self):
+        fake_os = types.SimpleNamespace(stat=fake_stat, statvfs=fake_statvfs)
+        with mock.patch.object(nagisafetch, "os", fake_os), \
+             mock.patch.object(nagisafetch, "read_file",
+                               side_effect=lambda p: "overlay / overlay rw 0 0\n"), \
+             mock.patch.object(nagisafetch, "is_termux", return_value=False):
+            rows, _ = nagisafetch.f_disk()
+        self.assertEqual([r[0] for r in rows], ["Disk (/)"])
+
+
+if __name__ == "__main__":
+    unittest.main()
