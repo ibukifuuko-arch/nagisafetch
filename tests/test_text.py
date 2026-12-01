@@ -3,6 +3,8 @@ import importlib.util
 import os
 import pathlib
 import re
+import subprocess
+import sys
 import unicodedata
 import unittest
 
@@ -128,3 +130,41 @@ class TitleRenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HelpTextTest(unittest.TestCase):
+    """--help 要跟着代码走：加了 logo/预设/主题就得出现在帮助里。
+
+    1.0.7 之前 --logo 只写「logo 名或 off」，新加的 ubuntu 用户根本看不见，
+    只能猜着试。这条就是防止再漏。
+    """
+
+    def _help(self):
+        out = subprocess.run([sys.executable, str(ROOT / "nagisafetch"), "--help"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        return out.stdout
+
+    def test_lists_every_logo(self):
+        text = self._help()
+        for name in nagisafetch.LOGOS:
+            if name == "arch-full":  # arch 的历史别名，不必单列
+                continue
+            with self.subTest(logo=name):
+                self.assertIn(name, text, f"--help 里没有 logo {name}")
+
+    def test_lists_every_preset(self):
+        text = self._help()
+        for name in nagisafetch.PRESETS:
+            with self.subTest(preset=name):
+                self.assertIn(name, text)
+
+    def test_lists_every_theme(self):
+        text = self._help()
+        for name in nagisafetch.THEMES:
+            with self.subTest(theme=name):
+                self.assertIn(name, text)
+
+    def test_documents_logo_image_priority(self):
+        # --logo 会压过 --logo-image，这条规则得写出来，不然用户会以为参数没生效
+        self.assertIn("--logo 为准", self._help())
