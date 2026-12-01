@@ -1552,6 +1552,9 @@ def f_cpu():
 # -c all 时才列出全部显卡；默认预设只取第一张，保持字段紧凑
 _GPU_SHOW_ALL = False
 
+# 同理：默认只报 / 和 /home，-c all 才铺开所有分区
+_DISK_SHOW_ALL = False
+
 def f_gpu():
     if not shutil.which("lspci"):
         return None, None
@@ -1667,16 +1670,19 @@ def disk_line(mnt, label):
 
 
 def f_disk():
-    """所有真实分区各占一行。容器里没有块设备时退回 /。"""
+    """默认只报 / 和 /home；-c all 时铺开所有真实分区。"""
     try:
         if is_termux():
             # Termux: / 是只读系统分区，改用 $HOME（真正的用户数据分区）
             row = disk_line(os.environ.get("HOME", "/"), "~")
             return ([row] if row else None), None
-        rows = [r for r in (disk_line(m, m) for m in real_mounts()) if r]
-        if not rows:
-            row = disk_line("/", "/")
-            rows = [row] if row else []
+        mounts = real_mounts()
+        if not _DISK_SHOW_ALL:
+            mounts = [m for m in mounts if m in ("/", "/home")]
+        if not mounts:
+            # 容器里根是 overlay，一个真实块设备都找不到，至少别让字段消失
+            mounts = ["/"]
+        rows = [r for r in (disk_line(m, m) for m in mounts) if r]
         return (rows or None), None
     except Exception:
         return None, None
@@ -2477,8 +2483,9 @@ def main():
         print("available fields:", ", ".join(sorted(FIELDS)))
         return
 
-    global _GPU_SHOW_ALL
+    global _GPU_SHOW_ALL, _DISK_SHOW_ALL
     _GPU_SHOW_ALL = (args.config == "all")
+    _DISK_SHOW_ALL = (args.config == "all")
     cfg = load_config(args.config)
     # --field 覆盖：切到 classic 风格，只渲染指定字段
     if args.field:

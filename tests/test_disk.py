@@ -50,6 +50,7 @@ def fake_statvfs(path):
 
 class DiskTest(unittest.TestCase):
     def setUp(self):
+        nagisafetch._DISK_SHOW_ALL = False
         fake_os = types.SimpleNamespace(stat=fake_stat, statvfs=fake_statvfs)
         self._patches = [
             mock.patch.object(nagisafetch, "os", fake_os),
@@ -63,6 +64,7 @@ class DiskTest(unittest.TestCase):
     def tearDown(self):
         for p in self._patches:
             p.stop()
+        nagisafetch._DISK_SHOW_ALL = False
 
     def test_only_real_block_devices(self):
         self.assertEqual(nagisafetch.real_mounts(),
@@ -77,14 +79,19 @@ class DiskTest(unittest.TestCase):
         for junk in ("/proc", "/run", "/dev", "/media/cdrom"):
             self.assertNotIn(junk, mounts)
 
-    def test_f_disk_returns_one_row_per_partition(self):
+    def test_default_shows_only_root_and_home(self):
         rows, pct = nagisafetch.f_disk()
         self.assertIsNone(pct)
-        self.assertEqual([r[0] for r in rows],
-                         ["Disk (/)", "Disk (/boot)", "Disk (/home)", "Disk (/mnt/data)"])
+        self.assertEqual([r[0] for r in rows], ["Disk (/)", "Disk (/home)"])
         # 每行都带自己的占用率
         for _label, _val, p in rows:
             self.assertAlmostEqual(p, 50.0, places=1)
+
+    def test_all_shows_every_partition(self):
+        nagisafetch._DISK_SHOW_ALL = True
+        rows, _ = nagisafetch.f_disk()
+        self.assertEqual([r[0] for r in rows],
+                         ["Disk (/)", "Disk (/boot)", "Disk (/home)", "Disk (/mnt/data)"])
 
     def test_root_sorts_first(self):
         rows, _ = nagisafetch.f_disk()
