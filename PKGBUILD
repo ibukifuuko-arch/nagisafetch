@@ -2,7 +2,7 @@
 # 仅作打包示例，未发布到 AUR（AUR 已停止新用户注册）。
 # pkgver 与 sha256sums 在打 tag 之后手动对齐，不会自动跟随源码里的 __version__。
 pkgname=nagisafetch
-pkgver=1.0.3
+pkgver=1.0.6
 pkgrel=1
 pkgdesc="Zero-dependency, themeable system information tool written in Python"
 arch=('any')
@@ -10,7 +10,7 @@ url="https://github.com/ibukifuuko-arch/nagisafetch"
 license=('MIT')
 depends=('python')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/ibukifuuko-arch/nagisafetch/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('58c02073d64bf1abb8e43efaa8d8bf8a8d65d5cc1e58f28b3a222b07c5880508')
+sha256sums=('e215ee3d307d09013030189851a9cc98ae1c1752902d9a1a7eada931e340001b')
 
 package() {
     cd "$srcdir/nagisafetch-$pkgver"
