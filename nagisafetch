@@ -2439,7 +2439,7 @@ def main():
     ap.add_argument("--theme", choices=list(THEMES), default="arch", metavar="NAME",
                     help=f"配色主题，默认 arch。可选: {' / '.join(THEMES)}")
     ap.add_argument("--logo", default=None,
-                    help=f"字符 logo: {_logo_names} / off；默认按 /etc/os-release 检测")
+                    help=f"字符 logo: {_logo_names} / off；默认按系统发行版自动检测")
     ap.add_argument("--logo-image", metavar="PNG",
                     help="用 PNG 图片代替字符 logo（协议由 --logo-protocol 决定）；"
                          "显式给了 --logo 时以 --logo 为准")
