@@ -26,7 +26,7 @@ Themes:
   分组: sora（硬件绿·软件黄·桌面蓝·时间品红，来自 s0raLin/fastfetch-config）
 """
 
-__version__ = "1.0.6"
+__version__ = "1.0.7"
 
 import argparse
 import base64
@@ -889,6 +889,27 @@ LOGOS = {
         "/'\\_   _/`\\",
         '\\___)=(___/',
     ],
+    "ubuntu": [
+        "            .-/+oossssoo+/-.",
+        "        `:+osssssssssssssssss+:",
+        "      -+sssssssssssssssssyysss+",
+        "    .osssssssssssssssssdMMMNysssso",
+        "   /ssssssssshdmmNNmmyNMMMMhsssss",
+        "  +ssssssssshmydMMMMMMMNddddyssssss",
+        " /sssssssshNMMMyhhyyyyhmNMMMNhssssss",
+        ".sssssssdMMMNhsssssssssshNMMMdssssss",
+        "+sssshhhyNMMNysssssssssssyNMMMyssss+",
+        "ossyNMMMNyMMhssssssssssssshmmmhsssso",
+        "+sssshhhyNMMNysssssssssssyNMMMyssss+",
+        ".sssssssdMMMNhsssssssssshNMMMdssssss",
+        " /sssssssshNMMMyhhyyyyhdNMMMNhssssss",
+        "  +sssssssssdmydMMMMMMMMddddysssss+",
+        "   /ssssssssssshdmNNNNmyNMMMMhsssss",
+        "    .osssssssssssssssssdMMMNysssso",
+        "      -+ssssssssssssssssyysssss+-",
+        "        `:+ssssssssssssssssss+:",
+        "            .-/+oossssoo+/-.",
+    ],
     "debian": [
         '        _,met$$$$$gg.',
         '     ,g$$$$$$$$$$$$$$$P.',
@@ -1364,7 +1385,15 @@ def detect_logo():
     if is_termux():
         return "android"
     rel = read_file("/etc/os-release").lower()
-    for key, name in (("arch", "arch"), ("debian", "debian"), ("ubuntu", "debian"),
+    # ID 才是权威字段：Ubuntu 的 ID_LIKE 是 debian，先按整串搜 debian 会把它抢走。
+    ident = ""
+    for line in rel.splitlines():
+        if line.startswith("id="):
+            ident = line.split("=", 1)[1].strip('"')
+            break
+    if ident in ("arch", "ubuntu", "debian"):
+        return ident
+    for key, name in (("arch", "arch"), ("ubuntu", "ubuntu"), ("debian", "debian"),
                       ("fedora", "linux")):
         if key in rel:
             return name
@@ -2288,7 +2317,7 @@ def render(cfg, args, pal):
         for i in range(nlines):
             if i < len(logo):
                 _crow = logo_src[i][1] if is_color_logo else None
-                logo_part = pal.logo_line(logo[i].rstrip(), _crow)
+                logo_part = pal.logo_line(logo[i].rstrip().ljust(logo_w), _crow)
             else:
                 logo_part = " " * logo_w
             text = text_rows[i] if i < len(text_rows) else ""
