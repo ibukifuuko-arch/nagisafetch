@@ -1,0 +1,130 @@
+import importlib.machinery
+import importlib.util
+import os
+import pathlib
+import re
+import unicodedata
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+LOADER = importlib.machinery.SourceFileLoader("nagisafetch_module", str(ROOT / "nagisafetch"))
+SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
+nagisafetch = importlib.util.module_from_spec(SPEC)
+LOADER.exec_module(nagisafetch)
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def width(s):
+    """测试侧独立算一遍列宽，不复用被测代码。"""
+    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
+               for c in ANSI_RE.sub("", s))
+
+
+class SplitArgsTests(unittest.TestCase):
+    """默认参数文件的切分：Windows 路径不能被吃掉反斜杠。"""
+
+    def test_keeps_windows_backslash_path(self):
+        args = nagisafetch.split_args(r"--logo-image C:\Users\me\pic.png --bars on")
+        self.assertEqual(args, ["--logo-image", r"C:\Users\me\pic.png", "--bars", "on"])
+
+    def test_keeps_quoted_title_with_spaces(self):
+        args = nagisafetch.split_args('--title "古河渚 的电脑" --bars on')
+        self.assertEqual(args, ["--title", "古河渚 的电脑", "--bars", "on"])
+
+    def test_ignores_comment_lines(self):
+        args = nagisafetch.split_args("# 主题\n-c sora\n--theme rose\n")
+        self.assertEqual(args, ["-c", "sora", "--theme", "rose"])
+
+    def test_empty_input(self):
+        self.assertEqual(nagisafetch.split_args(""), [])
+
+    def test_keeps_empty_quoted_value(self):
+        """--title "" 要留一个空 token，否则 argparse 报 missing argument。"""
+        self.assertEqual(nagisafetch.split_args('--title ""'), ["--title", ""])
+        self.assertEqual(nagisafetch.split_args("--title ''"), ["--title", ""])
+
+    def test_escaped_quote_inside_double_quotes(self):
+        self.assertEqual(nagisafetch.split_args(r'--title "a \" b"'),
+                         ["--title", 'a " b'])
+
+    def test_crlf_line_endings(self):
+        self.assertEqual(nagisafetch.split_args("-c sora\r\n--theme rose\r\n"),
+                         ["-c", "sora", "--theme", "rose"])
+
+
+class WidthTests(unittest.TestCase):
+    def test_visible_len_counts_cjk_as_two_columns(self):
+        self.assertEqual(nagisafetch.visible_len("古河渚"), 6)
+        self.assertEqual(nagisafetch.visible_len("abc"), 3)
+
+    def test_visible_len_ignores_ansi(self):
+        self.assertEqual(nagisafetch.visible_len("\033[38;2;1;2;3m中\033[0m"), 2)
+
+    def test_trim_visible_respects_display_width(self):
+        out = nagisafetch.trim_visible("让我带你去吧，这座小镇，愿望实现的地方……", 20)
+        self.assertLessEqual(width(out), 20)
+        self.assertTrue(out.endswith("…"))
+
+    def test_trim_visible_keeps_short_cjk_intact(self):
+        s = "\033[1m古河渚\033[0m"
+        self.assertEqual(nagisafetch.trim_visible(s, 10), s)
+
+
+class TitleRenderTests(unittest.TestCase):
+    """1.0.5 的彩蛋标题在窄终端上曾经按码点算宽度，直接回绕压到 logo 上。"""
+
+    def _render(self, cols):
+        import argparse
+        old = os.environ.get("COLUMNS")
+        os.environ["COLUMNS"] = str(cols)
+        try:
+            args = argparse.Namespace(
+                style="grouped", bars=False, no_trim=False, logo="off",
+                logo_position="left", _img_seq=None, title=None,
+            )
+            cfg = {"groups": {"system": ["kernel"]},
+                   "title": nagisafetch.NAGISA_TITLE,
+                   "subtitle": nagisafetch.NAGISA_SUBTITLE}
+            return nagisafetch.render(cfg, args, nagisafetch.Palette())
+        finally:
+            if old is None:
+                os.environ.pop("COLUMNS", None)
+            else:
+                os.environ["COLUMNS"] = old
+
+    def test_subtitle_fits_narrow_terminal(self):
+        for cols in (40, 60, 80):
+            out = self._render(cols)
+            for line in out.splitlines():
+                if "古河渚" in line or "愿望实现" in line:
+                    self.assertLessEqual(width(line), cols, f"cols={cols} 行宽超限: {line!r}")
+
+    def test_every_line_fits(self):
+        out = self._render(40)
+        for line in out.splitlines():
+            self.assertLessEqual(width(line), 40, f"超宽: {line!r}")
+
+    def test_forced_left_falls_back_on_narrow_terminal(self):
+        """显式 --logo-position left 但终端放不下时，不能任由每行都换行。"""
+        import argparse
+        old = os.environ.get("COLUMNS")
+        os.environ["COLUMNS"] = "40"
+        try:
+            args = argparse.Namespace(
+                style="grouped", bars=False, no_trim=False, logo="debian",
+                logo_position="left", _img_seq=None, title=None,
+            )
+            out = nagisafetch.render({"groups": {"system": ["kernel"]}}, args,
+                                     nagisafetch.Palette())
+        finally:
+            if old is None:
+                os.environ.pop("COLUMNS", None)
+            else:
+                os.environ["COLUMNS"] = old
+        for line in out.splitlines():
+            self.assertLessEqual(width(line), 40, f"超宽: {line!r}")
+
+
+if __name__ == "__main__":
+    unittest.main()

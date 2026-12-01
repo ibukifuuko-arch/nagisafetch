@@ -73,29 +73,42 @@ chmod +x ~/.local/bin/nagisafetch
 
 ### Windows 10/11
 
-系统里有 Python 3.8+ 就行（winget 装的、或绿色版解压的都可以）。
+系统里有 Python 3.8+ 就行：winget 装的、微软商店的、绿色版解压出来的都可以。
 
-**国内网络推荐 CNB 源**（GitHub 有时连不上），在 PowerShell 里贴一行：
+CNB 源一行装，PowerShell 里贴：
 
 ```powershell
 irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 | iex
 ```
 
-它会直接从 CNB 下载脚本再安装，不用你先手动拿文件。想看明文也可以存下来再跑：
+它会从 CNB 下载脚本本体再安装，不用先手动拿文件。要是提示文字出现乱码，那是 PowerShell 5.1 解 UTF-8 的老毛病，把脚本存下来跑就正常：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-cn.ps1
 ```
 
-能访问 GitHub 的话，原始方式的 `install.ps1` 一样能用。只是要先把本仓库的 `nagisafetch` 和 `install.ps1` 放到同一个目录：
+Python 不在 PATH 里（绿色版解压的、装了多个版本想指定某一个），显式给路径：
+
+```powershell
+# 存文件方式，两个脚本都认 -Python
+powershell -ExecutionPolicy Bypass -File .\install-cn.ps1 -Python "C:\py312\python.exe"
+
+# 一行装方式传不了参数，改用环境变量
+$env:NF_PYTHON = "C:\py312\python.exe"
+irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 | iex
+```
+
+绿色版去[华为云镜像](https://mirrors.huaweicloud.com/python/3.12.10/)下 `python-3.12.10-embed-amd64.zip`，解压到任意目录就能用，不用安装。
+
+能访问 GitHub 的话走本地方式：把仓库里那个 `nagisafetch`（无扩展名的）和 `install.ps1` 放同一目录，
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-脚本会自动找 Python、安装、加进 PATH 并验证。**重开 Windows Terminal** 后直接敲 `nagisafetch`。
+装完做了这些事：脚本拷到 `%LOCALAPPDATA%\nagisafetch\nagisafetch.py`，旁边生成 `nagisafetch.cmd` 启动器（内含 `chcp 65001`，免得方块字符和 `✦` 在 936 代码页的控制台里变乱码），目录加进用户 PATH，写一份 `%APPDATA%\nagisafetch\default-args`，最后跑一次自检。**重开终端**后敲 `nagisafetch`。
 
-不想动系统、或 winget 装不了的话，用 [Python 官方绿色版](https://mirrors.huaweicloud.com/python/3.12.10/) 解压也能装，把 `python.exe` 的完整路径交给脚本就行。
+不想用了删三处：`%LOCALAPPDATA%\nagisafetch\` 目录、`%APPDATA%\nagisafetch\` 目录、用户 PATH 里那一条。
 
 ## 用法
 
@@ -132,7 +145,7 @@ nagisafetch --logo-protocol ansi --logo-image ~/wallpaper.png --logo-image-width
 | `ansi` | 真彩半块字符画图片，Windows Terminal / SSH 最稳，不会崩坏 |
 | `sixel` | 强制 Sixel，画质高但兼容性差，慎选 |
 
-kitty 用于 kitty/WezTerm；Windows Terminal 和 SSH 用 ansi——它是普通文本，滚动、重绘都不丢图；sixel 画质高但兼容性差。图片宽度用 `--logo-image-width` 调。
+宽度用 `--logo-image-width` 调，高度按比例算。
 
 ### 默认参数文件
 
@@ -169,7 +182,7 @@ kitty 用于 kitty/WezTerm；Windows Terminal 和 SSH 用 ansi——它是普通
 
 ## 平台
 
-- Linux：完整支持，Arch、Fedora、Debian 这些主流发行版都没问题
+- Linux：Arch、Debian/Ubuntu、Fedora 都能跑；包数只认 pacman 和 dpkg，Fedora 上这一项会是空的
 - Android (Termux)：适配过，温度、进程、`/proc/stat` 这几项受 Android 权限限制，读不到就自动跳过
 - Windows 10/11：原生支持，不用 WSL。
 
@@ -178,7 +191,7 @@ kitty 用于 kitty/WezTerm；Windows Terminal 和 SSH 用 ansi——它是普通
 - 启动快，不冷启 PowerShell。
 - 台式机没电池时 `Battery` 字段自动跳过，不会显示 `-1%`。
 - 温度默认跳过，设 `NF_WIN_WMI_TEMP=1` 可开启。
-- Windows Terminal 不支持 kitty 图片协议；图片 logo 用 `--logo-protocol ansi --logo-image xxx.png`，ansi 真彩半块是普通文本，滚动和窗口重绘都不丢图（SSH 到本机跑也一样，不要求本地有该文件）。`auto` 默认就走 ansi。Sixel 虽支持但多图层在 WT 上易崩坏，不推荐。
+- Windows Terminal 不支持 kitty 协议，图片 logo 走 `--logo-protocol ansi`（默认就是）。SSH 到本机跑时，本地不需要放那张图。
 - 字体建议 Nerd Font（如 JetBrainsMono NFM）。
 - 默认参数文件除了 `~\.config\nagisafetch\default-args`，也认 `%APPDATA%\nagisafetch\default-args`。
 
