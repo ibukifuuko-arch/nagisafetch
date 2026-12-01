@@ -26,7 +26,7 @@ Themes:
   分组: sora（硬件绿·软件黄·桌面蓝·时间品红，来自 s0raLin/fastfetch-config）
 """
 
-__version__ = "1.0.5"
+__version__ = "1.0.6"
 
 import argparse
 import base64

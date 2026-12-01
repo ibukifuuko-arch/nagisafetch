@@ -197,6 +197,8 @@ nagisafetch --logo-protocol ansi --logo-image ~/wallpaper.png --logo-image-width
 
 ## 更新
 
+1.0.6 修了一批只在特定环境下才现形的问题。Windows 的默认参数文件里写反斜杠路径（`--logo-image C:\...`）会被当成转义符吃掉，现在按字面解析；参数文件统一按 UTF-8 读，中文标题不再抛异常。中文和全角字符按两列计算宽度，40 列的终端里 nagisa 主题的标题会正常截断而不是折行。Windows 上无超线程的 CPU 不再把核数报成一半，网卡名去掉了残留的 `adapter` / `适配器` 前缀，`Shell` 字段也不会再把终端名当成 shell。两个安装脚本支持用 `-Python` 指定解释器，修了中文提示乱码和 `.cmd` 缺代码页切换的问题，PATH 写入会顺手清掉旧版留下的空条目。
+
 1.0.4 改了几处。Wi-Fi 只显示真正连着的那个 SSID，不再把扫描到的热点当成当前网络。PNG 解码加了 CRC、尺寸和解压长度校验，坏图直接跳过，不会拖垮程序。图片 logo 现在也认 `--logo-position left|top|auto`，kitty 下行高估算也补上了。另外加了 PNG 回归测试，CI 在 3.8 / 3.11 / 3.14 上跑。
 
 ## License

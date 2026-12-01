@@ -1,76 +1,81 @@
 #!/usr/bin/env bash
-# nagisafetch 一键发布脚本
+# nagisafetch 发布脚本
+#
 # 用法：
-#   ./publish.sh github   # 发 GitHub（需先 gh auth login）
-#   ./publish.sh aur      # 发 AUR（需先配好 AUR SSH 密钥，且 GitHub release 已存在）
+#   ./publish.sh check     # 只检查：版本号、测试、工作区、tag 是否已存在
+#   ./publish.sh tag       # 打 annotated tag，同时推到 GitHub 和 CNB
+#   ./publish.sh release   # 在 GitHub 建 release（tag 要先推上去）
+#
+# 版本号从 nagisafetch 里的 __version__ 读，不在这里写死。
+# 远程名默认 origin = GitHub、cnb = CNB，可用环境变量覆盖。
 set -euo pipefail
 
-USER="ibukifuuko-arch"
-REPO="nagisafetch"
-VER="1.0.3"
 DIR="$(cd "$(dirname "$0")" && pwd)"
-TAR="/workspace/nagisafetch-release.tar.gz"
+GH_REMOTE="${GH_REMOTE:-origin}"
+CNB_REMOTE="${CNB_REMOTE:-cnb}"
 
-github() {
-  echo "==> 校验 gh 登录"
-  gh auth status >/dev/null 2>&1 || { echo "请先运行 gh auth login"; exit 1; }
+VER="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$DIR/nagisafetch" | head -1)"
+TAG="v$VER"
 
-  echo "==> 初始化本地 git"
-  cd "$DIR"
-  git init -q
-  git config user.name "伊吹风子"
-  git config user.email "fuko@mcpcnav.cn"
-  git add LICENSE PKGBUILD .SRCINFO README.md nagisafetch install.sh install-cn.sh install.ps1 install-cn.ps1 publish.sh
-  git commit -q -m "nagisafetch v$VER: initial release" || true
+fail() { echo "错误: $*" >&2; exit 1; }
 
-  echo "==> 创建 GitHub 仓库并推送"
-  gh repo create "$USER/$REPO" --public --source=. --remote=origin --push 2>/dev/null || \
-    git push -u origin HEAD:master
+[ -n "$VER" ] || fail "读不到 __version__，检查 nagisafetch 第一屏"
 
-  echo "==> 打 tag 并推 release（源码包自动生成）"
-  git tag -a "v$VER" -m "v$VER" 2>/dev/null || true
-  git push origin "v$VER" 2>/dev/null || true
-  gh release create "v$VER" --title "v$VER" --generate-notes 2>/dev/null || true
+check() {
+    echo "==> 版本 $VER（tag $TAG）"
 
-  echo "==> 校对 sha256（PKGBUILD / .SRCINFO 里已填 v$VER 的值）"
-  sleep 3
-  SUM=$(curl -fsSL "https://github.com/$USER/$REPO/archive/refs/tags/v$VER.tar.gz" | sha256sum | awk '{print $1}')
-  EXPECTED=$(grep -oP "sha256sums=\('\K[^']+" "$DIR/PKGBUILD")
-  echo "源码包 sha256: $SUM"
-  if [ "$SUM" = "$EXPECTED" ]; then
-    echo "与 PKGBUILD 记录一致，AUR 可正常构建。"
-  else
-    echo "注意：与 PKGBUILD 记录（$EXPECTED）不一致，发 AUR 前请更新 PKGBUILD 和 .SRCINFO。"
-  fi
+    echo "==> 工作区"
+    [ -z "$(git -C "$DIR" status --porcelain)" ] || fail "有未提交的改动，先提交再发版"
+    echo "    干净"
+
+    echo "==> 分支"
+    BRANCH="$(git -C "$DIR" rev-parse --abbrev-ref HEAD)"
+    [ "$BRANCH" = "master" ] || echo "    注意: 当前在 $BRANCH，不是 master"
+
+    echo "==> 测试"
+    (cd "$DIR" && python3 -m unittest discover -s tests 2>&1 | tail -3)
+
+    echo "==> tag 是否已存在"
+    if git -C "$DIR" rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+        fail "本地已有 $TAG，先删除或换个版本号"
+    fi
+    echo "    本地无 $TAG"
 }
 
-aur() {
-  echo "==> 依赖检查"
-  command -v makepkg >/dev/null || { echo "缺 makepkg: pacman -S base-devel"; exit 1; }
-  ssh -T aur@aur.archlinux.org 2>&1 | grep -qi "interactive shell" || \
-    { echo "AUR SSH 没配好，先把公钥传到 https://aur.archlinux.org/account/"; exit 1; }
+tag() {
+    check
+    echo "==> 创建 annotated tag"
+    git -C "$DIR" tag -a "$TAG" -m "$TAG"
 
-  echo "==> clone AUR 仓库"
-  WORK=/tmp/aur-nagisafetch
-  rm -rf "$WORK"
-  git clone ssh://aur@aur.archlinux.org/$REPO.git "$WORK" 2>/dev/null || \
-    git init -q "$WORK"
-  cp "$DIR/PKGBUILD" "$DIR/.SRCINFO" "$DIR/LICENSE" "$DIR/README.md" "$WORK/"
+    echo "==> 推送到 $GH_REMOTE 和 $CNB_REMOTE"
+    git -C "$DIR" push "$GH_REMOTE" "$TAG"
+    git -C "$DIR" push "$CNB_REMOTE" "$TAG"
 
-  echo "==> 生成 .SRCINFO 并提交"
-  cd "$WORK"
-  makepkg --printsrcinfo > .SRCINFO
-  git add PKGBUILD .SRCINFO LICENSE README.md
-  git config user.name "伊吹风子"
-  git config user.email "fuko@mcpcnav.cn"
-  git commit -q -m "nagisafetch v$VER: initial release"
-  git push origin master
+    echo "==> 校验两边指向同一个 tag 对象"
+    GH_SHA="$(git -C "$DIR" ls-remote "$GH_REMOTE" "refs/tags/$TAG" | awk '{print $1}')"
+    CNB_SHA="$(git -C "$DIR" ls-remote "$CNB_REMOTE" "refs/tags/$TAG" | awk '{print $1}')"
+    echo "    GitHub: $GH_SHA"
+    echo "    CNB   : $CNB_SHA"
+    [ "$GH_SHA" = "$CNB_SHA" ] || fail "两边 tag 不一致"
+    echo "==> 完成。下一步: ./publish.sh release"
+}
 
-  echo "==> AUR 发布完成: https://aur.archlinux.org/packages/$REPO"
+release() {
+    command -v gh >/dev/null || fail "缺 gh CLI"
+    gh auth status >/dev/null 2>&1 || fail "gh 没登录，先 gh auth login"
+
+    if gh release view "$TAG" >/dev/null 2>&1; then
+        echo "==> $TAG 的 release 已存在，跳过"
+        return
+    fi
+
+    echo "==> 创建 GitHub release"
+    gh release create "$TAG" --title "$TAG" --generate-notes
 }
 
 case "${1:-}" in
-  github) github ;;
-  aur)    aur ;;
-  *) echo "用法: $0 {github|aur}"; exit 1 ;;
+    check)   check ;;
+    tag)     tag ;;
+    release) release ;;
+    *) echo "用法: $0 {check|tag|release}"; exit 1 ;;
 esac
