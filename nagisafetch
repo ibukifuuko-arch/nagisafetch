@@ -1628,16 +1628,58 @@ def f_mem():
     pct = used / total * 100
     return f"{human_bytes(used)} / {human_bytes(total)} ({pct:.0f}%)", pct
 
+# 真实块设备的文件系统。tmpfs/proc/sysfs/overlay/fuse.xxx 这些是内存或虚拟的，
+# 列出来只会把真正的分区淹没。
+REAL_FS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "vfat", "exfat",
+           "ntfs", "ntfs3", "fuseblk", "jfs", "reiserfs", "hfsplus", "apfs", "bcachefs"}
+
+
+def real_mounts():
+    """真实分区挂载点，/ 排第一，其余按路径字母序。同一设备只留一处。"""
+    found = {}
+    for line in read_file("/proc/mounts").splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        dev, mnt, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
+        if fstype not in REAL_FS or not dev.startswith("/dev/"):
+            continue
+        try:
+            st = os.stat(mnt)
+        except OSError:
+            continue
+        # bind mount 会让同一个设备出现在多个路径上，留路径最短的那个
+        if st.st_dev in found and len(found[st.st_dev]) <= len(mnt):
+            continue
+        found[st.st_dev] = mnt
+    return sorted(found.values(), key=lambda m: (m != "/", m))
+
+
+def disk_line(mnt, label):
+    st = os.statvfs(mnt)
+    total = st.f_blocks * st.f_frsize
+    if total <= 0:
+        return None
+    free = st.f_bavail * st.f_frsize
+    used = total - free
+    pct = used / total * 100
+    return f"Disk ({label})", f"{human_bytes(used)} / {human_bytes(total)} ({pct:.0f}%)", pct
+
+
 def f_disk():
+    """所有真实分区各占一行。容器里没有块设备时退回 /。"""
     try:
-        # Termux: / 是只读系统分区，改用 $HOME（真正的用户数据分区）
-        target = os.environ.get("HOME", "/") if is_termux() else "/"
-        st = os.statvfs(target)
-        total = st.f_blocks * st.f_frsize
-        free = st.f_bavail * st.f_frsize
-        used = total - free
-        pct = used / total * 100
-        return f"{human_bytes(used)} / {human_bytes(total)} ({pct:.0f}%)", pct
+        if is_termux():
+            # Termux: / 是只读系统分区，改用 $HOME（真正的用户数据分区）
+            row = disk_line(os.environ.get("HOME", "/"), "~")
+            return ([row] if row else None), None
+        rows = [r for r in (disk_line(m, m) for m in real_mounts()) if r]
+        if not rows:
+            row = disk_line("/", "/")
+            rows = [row] if row else []
+        return (rows or None), None
+    except Exception:
+        return None, None
     except Exception:
         return None, None
 
@@ -2146,7 +2188,11 @@ def build_lines(cfg, args, pal):
                 continue
             if val is None:
                 continue
-            rows.append((label_for(key, label), val, pct))
+            if isinstance(val, list):
+                # 一个字段展开成多行（磁盘按分区），行内已自带标签
+                rows.extend(val)
+            else:
+                rows.append((label_for(key, label), val, pct))
     else:
         for gname, keys in groups.items():
             got = []
@@ -2162,7 +2208,10 @@ def build_lines(cfg, args, pal):
                     continue
                 if val is None:
                     continue
-                got.append((label_for(key, label), val, pct))
+                if isinstance(val, list):
+                    got.extend(val)
+                else:
+                    got.append((label_for(key, label), val, pct))
             if got:
                 rows.append((f"__GROUP__{gname}", "", None))
                 rows.extend(got)
