@@ -34,13 +34,13 @@ import json
 import os
 import platform
 import re
-import shlex
 import shutil
 import socket
 import subprocess
 import struct
 import sys
 import time
+import unicodedata
 import zlib
 from collections import Counter
 from pathlib import Path
@@ -145,28 +145,80 @@ def human_bytes(num):
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
+def char_width(ch):
+    """单个字符占几列。CJK/全角算 2，组合符算 0，其余 1。"""
+    if unicodedata.combining(ch):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
 def visible_len(s):
-    """去掉 ANSI 转义后的可见字符宽度。"""
-    return len(ANSI_RE.sub("", s))
+    """去掉 ANSI 转义后占用的终端列数（不是码点数）。"""
+    return sum(char_width(ch) for ch in ANSI_RE.sub("", s))
 
 def trim_visible(s, maxw):
-    """按可见宽度截断字符串（保留 ANSI 颜色），超出用 … 收尾。"""
+    """按终端列宽截断字符串（保留 ANSI 颜色），超出用 … 收尾。
+    中文按两列算，否则 60 列的终端里一行 51 个汉字会被判成 51 列而直接回绕。"""
     if maxw <= 0:
         return ""
     if visible_len(s) <= maxw:
         return s
     out, i, vis, limit = [], 0, 0, maxw - 1
-    while i < len(s) and vis < limit:
+    while i < len(s):
         m = ANSI_RE.match(s, i)
         if m:
             out.append(m.group(0))
             i = m.end()
             continue
+        w = char_width(s[i])
+        if vis + w > limit:
+            break
         out.append(s[i])
-        vis += 1
+        vis += w
         i += 1
     out.append("…" + pal_reset_cache)
     return "".join(out)
+
+def split_args(text):
+    """切分默认参数文件（shell 风格）：认单双引号，反斜杠按字面处理。
+
+    不能用 shlex.split：它默认 POSIX 模式，会把 C:\\Users\\me\\a.png 的
+    反斜杠当转义符吃掉，Windows 用户照 README 写路径就静默失效。
+    双引号内只有 \\" 和 \\\\ 是转义，其余反斜杠原样保留，所以路径不用改写法。
+    """
+    args, cur, quote, started = [], [], None, False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            else:
+                cur.append(ch)
+        elif quote == '"':
+            if ch == '"':
+                quote = None
+            elif ch == "\\" and i + 1 < n and text[i + 1] in '"\\':
+                cur.append(text[i + 1])
+                i += 1
+            else:
+                cur.append(ch)
+        elif ch in "\"'":
+            quote, started = ch, True
+        elif ch.isspace():
+            if started:
+                args.append("".join(cur))
+                cur, started = [], False
+        elif ch == "#" and not started:
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        else:
+            cur.append(ch)
+            started = True
+        i += 1
+    if started:
+        args.append("".join(cur))
+    return args
 
 # 由 main 注入当前调色板的 reset 序列（no-color 下为空串）
 pal_reset_cache = ""
@@ -192,6 +244,24 @@ def getprop(key):
             if v:
                 return v
     return ""
+
+
+def count_core_records(raw, length):
+    """数 PROCESSOR_RELATIONSHIP 记录条数，即物理核数。
+
+    每条记录头部：4 字节 Relationship + 2 字节 Size，之后才是处理器位图，
+    按 Size 步进即可。纯字节解析，不碰 ctypes，所以任意平台都能测——
+    win_core_count() 只负责把这块 buffer 拿回来。
+    """
+    n, off = 0, 0
+    while off + 6 <= length:
+        size = int.from_bytes(raw[off + 4:off + 6], "little")
+        if size < 6 or off + size > length:
+            break
+        n += 1
+        off += size
+    return n
+
 
 # --------------------------------------------------------------------------
 # Windows 适配层：纯标准库（ctypes / winreg / 轻量系统命令），零第三方依赖、不冷启 PowerShell。
@@ -338,7 +408,11 @@ if IS_WIN:
                 if line.endswith(":") and ("adapter" in line.lower() or "适配器" in line):
                     flush()
                     cur = line.rstrip(":").strip()
-                    cur = re.sub(r"^(unknown|ethernet|wireless lan|无线局域网)\s+", "", cur, flags=re.I).strip()
+                    # "Wireless LAN adapter Wi-Fi" / "以太网适配器 以太网"：前缀是
+                    # 「厂商词 + adapter/适配器」两段，只删前一段会让名字里留个
+                    # "adapter "/「适配器」。中文的「未知适配器」保留给 wf_vpn 识别。
+                    cur = re.sub(r"^(?:unknown|ethernet|wireless lan|无线局域网|以太网)\s*"
+                                 r"(?:adapter\s+|适配器\s*)?", "", cur, flags=re.I).strip()
                     ipv4 = mask = ""
                     continue
                 m = re.search(r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})", raw_line)
@@ -412,7 +486,8 @@ if IS_WIN:
     _ifaces_cache = None
 
     def win_ifaces():
-        """[(网卡名, 'ip/前缀长'), ...]。优先 ctypes（零 PS），失败退 WMI。
+        """[(网卡名, 'ip/前缀长'), ...]。解析 ipconfig（独立 exe ~50ms，零 PS），
+        拿不到再退 Get-NetIPAddress。
         同一次运行内缓存结果，wf_ip 和 wf_vpn 共用，避免 -c all 下跑两次 ipconfig。"""
         global _ifaces_cache
         if _ifaces_cache is not None:
@@ -490,33 +565,46 @@ if IS_WIN:
     def wf_shell():
         # 父进程名的 NtQueryInformationProcess ctypes 在某些机器上会触发访问冲突
         # (0xC0000005)，且通过 SSH/cmd 间接启动时父进程本是 python/sshd，无意义。
-        # 直接用环境推断：WT_SESSION → Windows Terminal；否则 ComSpec（cmd.exe）。
-        if os.environ.get("WT_SESSION"):
-            return "Windows Terminal", None
+        #
+        # 改用环境推断：PowerShell 会把 PSModulePath 注入子进程并一路继承，
+        # 靠它区分 pwsh 7 / Windows PowerShell 5.1 / cmd。WT_SESSION 只说明
+        # 外层终端是 Windows Terminal，不反映当前 shell——以前拿它判断，
+        # 导致 Shell 和 Terminal 永远同值。
+        ps = os.environ.get("PSModulePath", "")
+        if "powershell\\7" in ps.lower() or os.environ.get("POWERSHELL_DISTRIBUTION_CHANNEL"):
+            return "pwsh", None
+        if ps:
+            return "Windows PowerShell", None
         return os.path.basename(os.environ.get("ComSpec", "")) or "cmd", None
 
     def wf_term():
         v, _ = f_term()
         return (v or "Windows Console"), None
 
+    def win_core_count():
+        """物理核数：GetLogicalProcessorInformationEx(RelationProcessorCore) 逐记录数。
+
+        不能用 CentralProcessor 注册表子键数估算 —— Windows 是按**逻辑处理器**
+        建子键的，子键数恒等于 os.cpu_count()，于是「逻辑数≈2×物理核」那半边
+        永远成立，无超线程的 CPU（i5-12400、多数 Ryzen 5）核数会被腰斩。
+        这个 API 是 Vista+ 标配，两次调用（问大小 + 取数据），失败返回 0 降级。"""
+        try:
+            fn = ctypes.windll.kernel32.GetLogicalProcessorInformationEx
+            length = wintypes.DWORD(0)
+            fn(0, None, ctypes.byref(length))
+            if not length.value:
+                return 0
+            buf = ctypes.create_string_buffer(length.value)
+            if not fn(0, buf, ctypes.byref(length)):
+                return 0
+            return count_core_records(buf.raw, length.value)
+        except Exception:
+            return 0
+
     def wf_cpu():
         name = re.sub(r"\s+", " ", win_cpu_name()).strip()
         threads = os.cpu_count() or 0
-        # 物理核数：WMI(Win32_Processor.NumberOfCores) 要冷启 PowerShell ~2s，
-        # 这里用注册表近似：逻辑处理器数的一半（超线程 CPU）或注册表核数字段。
-        cores = 0
-        try:
-            c0 = win_reg_values(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
-            for nm, v in c0:
-                if nm.lower() in ("numberofcores",) and v.isdigit():
-                    cores = int(v); break
-            if not cores:
-                reg_cpus = win_reg_subkeys(r"HARDWARE\DESCRIPTION\System\CentralProcessor")
-                logical = len([c for c in reg_cpus if c.isdigit()])
-                # 有超线程时逻辑数 ≈ 2×物理核；无超线程时相等
-                cores = logical // 2 if logical and logical == threads and threads > 1 else logical
-        except Exception:
-            pass
+        cores = win_core_count()
         if name and threads:
             if cores and cores != threads:
                 return f"{name} ({cores}c/{threads}t)", None
@@ -591,9 +679,13 @@ if IS_WIN:
         if winreg is not None:
             roots = [
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
                 (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
             ]
+            # 64 位进程才额外读 WOW6432Node：32 位进程访问 HKLM\SOFTWARE 时已被 WOW64
+            # 重定向到该节点，再显式读一遍会把 32 位程序数两次。
+            if struct.calcsize("P") == 8:
+                roots.append((winreg.HKEY_LOCAL_MACHINE,
+                              r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"))
             for root, p in roots:
                 try:
                     k = winreg.OpenKey(root, p)
@@ -2080,6 +2172,8 @@ def render(cfg, args, pal):
         position = getattr(args, "logo_position", "auto")
         if position == "auto":
             position = "top" if img_w + gap + text_w > cols else "left"
+        elif position == "left" and img_w + gap + 24 > cols:
+            position = "top"  # 同字符 logo：并排塞不下就回退顶部，别整屏换行
 
         if position == "top":
             if proto_used == "ansi":
@@ -2134,6 +2228,10 @@ def render(cfg, args, pal):
     except Exception:
         cols = 80
 
+    # 终端比 logo 还窄：画出来只会整块换行，直接不画
+    if logo and logo_w > cols:
+        logo_src, logo, logo_w = [], [], 0
+
     # 先把文字行拼好（未截断），用于测量自然宽度并给两种布局复用
     text_rows = []
     current_group = None
@@ -2153,6 +2251,9 @@ def render(cfg, args, pal):
     position = getattr(args, "logo_position", "auto")
     if position == "auto":
         position = "top" if (logo and logo_w + 3 + text_w > cols) else "left"
+    elif position == "left" and logo and logo_w + 3 + 24 > cols:
+        # 显式要 left，但终端窄到连 24 列文字都塞不下：并排必然整屏换行，回退顶部
+        position = "top"
 
     title_lines = []
     if cfg.get("title"):
@@ -2168,17 +2269,19 @@ def render(cfg, args, pal):
             out_lines.append(pal.logo_line(_l.rstrip(), _crow))
         if title_lines:
             out_lines.append("")
-            out_lines.extend(indent + t for t in title_lines)
+            out_lines.extend((indent + t) if args.no_trim else trim_visible(indent + t, cols)
+                             for t in title_lines)
         if text_rows:
             out_lines.append("")
         for text in text_rows:
             out_lines.append((text if args.no_trim else trim_visible(text, cols)).rstrip())
     else:
         # 并排布局：文字截断到终端剩余宽度，防止回绕压到 logo 上
-        avail = max(cols - logo_w - 3, 24) if logo else max(cols, 24)
+        avail = min(cols, max(cols - logo_w - 3, 24)) if logo else cols
         title_pad = (" " * (logo_w + 3)) if logo else indent
         for t in title_lines:
-            out_lines.append(title_pad + t)
+            line = title_pad + t
+            out_lines.append(line if args.no_trim else trim_visible(line, cols))
         if title_lines:
             out_lines.append("")
         nlines = max(len(text_rows), len(logo))
@@ -2191,7 +2294,8 @@ def render(cfg, args, pal):
             text = text_rows[i] if i < len(text_rows) else ""
             if text and not args.no_trim:
                 text = trim_visible(text, avail)
-            out_lines.append(f"{logo_part}   {text}".rstrip())
+            # 没有 logo 时不能再拼那 3 格间隔，否则文字无端右移、还会顶出终端
+            out_lines.append(f"{logo_part}   {text}".rstrip() if logo else text.rstrip())
     return "\n".join(out_lines)
 
 # --------------------------------------------------------------------------
@@ -2228,7 +2332,7 @@ def main():
     ap = argparse.ArgumentParser(description="nagisafetch — 零依赖系统信息工具")
     ap.add_argument("--version", action="version", version=f"nagisafetch {__version__}")
     ap.add_argument("-c", "--config", default="default",
-                    help="预设名 (default|minimal|all) 或 JSON 配置文件路径；默认 default")
+                    help="预设名 (default|minimal|all|sora) 或 JSON 配置文件路径；默认 default")
     ap.add_argument("--theme", choices=list(THEMES), default="arch")
     ap.add_argument("--logo", default=None, help="logo 名或 off；默认自动检测")
     ap.add_argument("--logo-image", metavar="PNG",
@@ -2267,13 +2371,18 @@ def main():
             break
     try:
         if defaults_path is not None:
-            extra = shlex.split(defaults_path.read_text())
+            extra = split_args(defaults_path.read_text(encoding="utf-8", errors="replace"))
             sys.argv = [sys.argv[0]] + extra + sys.argv[1:]
     except Exception as e:
         print(f"default-args 读取失败，忽略: {e}", file=sys.stderr)
     args = ap.parse_args()
-    # 防止极端宽度参数令图片渲染申请过多内存。
-    args.logo_image_width = max(1, min(200, args.logo_image_width))
+    # 防止极端宽度参数令图片渲染申请过多内存；也不能比终端还宽——ansi 图片是
+    # 普通文本，超过终端宽度会换行，整块图就碎了。
+    try:
+        _term_cols = shutil.get_terminal_size(fallback=(80, 24)).columns
+    except Exception:
+        _term_cols = 80
+    args.logo_image_width = max(1, min(200, _term_cols, args.logo_image_width))
 
     if args.list_presets:
         print("available presets:", ", ".join(PRESETS))
