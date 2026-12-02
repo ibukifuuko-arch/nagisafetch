@@ -1,12 +1,12 @@
 pkgbase = nagisafetch
 	pkgdesc = Zero-dependency, themeable system information tool written in Python
-	pkgver = 1.0.6
+	pkgver = 1.0.7
 	pkgrel = 1
 	pkgurl = https://github.com/ibukifuuko-arch/nagisafetch
 	arch = any
 	license = MIT
 	depends = python
-	source = nagisafetch-1.0.6.tar.gz::https://github.com/ibukifuuko-arch/nagisafetch/archive/refs/tags/v1.0.6.tar.gz
+	source = nagisafetch-1.0.7.tar.gz::https://github.com/ibukifuuko-arch/nagisafetch/archive/refs/tags/v1.0.7.tar.gz
 	sha256sums = e215ee3d307d09013030189851a9cc98ae1c1752902d9a1a7eada931e340001b
 
 pkgname = nagisafetch
