@@ -1,0 +1,63 @@
+nagisafetch — 第三方声明
+========================
+
+本项目的部分内容来自其他开源项目或引用了他人的作品，按各自许可在此声明。
+This file lists third-party material used by nagisafetch, with the licenses
+that apply to it.
+
+
+1. fastfetch
+-----------
+
+本项目的 ASCII 字符画 logo（arch / debian / ubuntu / linux / windows / android）
+取自 fastfetch，预设（-c PRESET）的机制与 kitty-direct 图片的传参方式也参照了
+fastfetch 的实现。
+
+  https://github.com/fastfetch-cli/fastfetch
+
+fastfetch 以 MIT 许可发布，全文如下：
+
+  MIT License
+
+  Copyright (c) 2021-2023 Linus Dierheimer
+  Copyright (c) 2022-2026 Carter Li
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+2. 配色方案
+----------
+
+主题名 nord / dracula / gruvbox / kanagawa / rose 指社区广泛使用的配色方案，
+仅借用名称与色值。RGB 色值属于事实性数据，不构成受著作权保护的表达。
+
+sora 预设的四组配色布局参照了 s0raLin/fastfetch-config：
+
+  https://github.com/s0raLin/fastfetch-config
+
+
+3. 名称与商标
+------------
+
+发行版名称与标志（Arch、Ubuntu、Debian、Windows、Android 等）归各自所有者，
+本项目仅在「显示当前系统」这一描述性场景下使用，与任何发行版官方无关联，
+也不代表其认可。
+
+Clannad 及其角色、台词归 Key / VisualArts 所有。本项目与 Key / VisualArts
+无任何关联，主题命名与标题文案仅出于个人喜好，不构成官方作品。

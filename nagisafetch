@@ -2,7 +2,7 @@
 """nagisafetch — 零依赖、可换主题的系统信息小工具。
 
 纯 Python 标准库实现，自动检测 WM / rice，不写死任何发行版或桌面名。
-设计照搬 fastfetch 的预设机制：-c PRESET 加载配置，-c all 列出全部字段。
+设计参照 fastfetch 的预设机制：-c PRESET 加载配置，-c all 列出全部字段。
 
 Usage:
   nagisafetch [-c PRESET] [--theme NAME] [--logo NAME|off] [--no-color]
@@ -26,7 +26,7 @@ Themes:
   分组: sora（硬件绿·软件黄·桌面蓝·时间品红，来自 s0raLin/fastfetch-config）
 """
 
-__version__ = "1.0.7"
+__version__ = "1.0.8"
 
 import argparse
 import base64
@@ -839,7 +839,7 @@ if IS_WIN:
 # --------------------------------------------------------------------------
 
 LOGOS = {
-    # 默认：fastfetch 经典 arch 大三角（19 行原版，实心精致）
+    # 默认：fastfetch 经典 arch 大三角（19 行原版，实心精致；来源见 NOTICE）
     "arch": [
         r"                  -`                 ",
         r"                 .o+`                ",
@@ -1331,7 +1331,7 @@ def sixel_ok():
     return IS_WIN
 
 def kitty_image_escape(path, width=40, height=None, align="left"):
-    """用 kitty graphics 协议的 kitty-direct 方式显示图片，照抄 fastfetch image.c:387。
+    """用 kitty graphics 协议的 kitty-direct 方式显示图片，做法参照 fastfetch image.c:387。
 
     fastfetch 的 kitty-direct 走 t=f：base64 编码的是【文件路径】，让终端自己读文件、
     自己按 c=width 缩放。之前用 t=d（数据直传）+ c/r 缩放不可靠，图片会铺满/裁切——
