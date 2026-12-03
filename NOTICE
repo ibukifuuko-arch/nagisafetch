@@ -1,7 +1,7 @@
 nagisafetch — 第三方声明
 ========================
 
-本项目的部分内容来自其他开源项目或引用了他人的作品，按各自许可在此声明。
+本项目的部分内容来自其他开源项目或引用了他人的作品，各自的许可在此列出。
 This file lists third-party material used by nagisafetch, with the licenses
 that apply to it.
 
@@ -45,7 +45,7 @@ fastfetch 以 MIT 许可发布，全文如下：
 ----------
 
 主题名 nord / dracula / gruvbox / kanagawa / rose 指社区广泛使用的配色方案，
-仅借用名称与色值。RGB 色值属于事实性数据，不构成受著作权保护的表达。
+仅借用名称与色值。RGB 色值属于事实性数据，不受著作权保护。
 
 sora 预设的四组配色布局参照了 s0raLin/fastfetch-config：
 
@@ -57,7 +57,7 @@ sora 预设的四组配色布局参照了 s0raLin/fastfetch-config：
 
 发行版名称与标志（Arch、Ubuntu、Debian、Windows、Android 等）归各自所有者，
 本项目仅在「显示当前系统」这一描述性场景下使用，与任何发行版官方无关联，
-也不代表其认可。
+也不代表得到它们的认可。
 
 Clannad 及其角色、台词归 Key / VisualArts 所有。本项目与 Key / VisualArts
-无任何关联，主题命名与标题文案仅出于个人喜好，不构成官方作品。
+无任何关联，主题命名与标题文案仅出于个人喜好，并非官方作品。

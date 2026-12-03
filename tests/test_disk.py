@@ -27,14 +27,15 @@ tmpfs /run tmpfs rw,nosuid 0 0
 /dev/sda1 /boot vfat rw 0 0
 /dev/sda4 /mnt/data ext4 rw 0 0
 /dev/sda3 /var/lib/bind ext4 rw 0 0
+tank/data /mnt/zfs zfs rw 0 0
 devtmpfs /dev devtmpfs rw 0 0
 /dev/sr0 /media/cdrom iso9660 ro 0 0
 """
 
 DEV = {"/": 1, "/home": 2, "/boot": 3, "/mnt/data": 4,
-       "/var/lib/bind": 2, "/media/cdrom": 5}
+       "/var/lib/bind": 2, "/media/cdrom": 5, "/mnt/zfs": 6}
 SIZE = {"/": 100, "/home": 50, "/boot": 1, "/mnt/data": 40,
-        "/var/lib/bind": 50, "/media/cdrom": 1}
+        "/var/lib/bind": 50, "/media/cdrom": 1, "/mnt/zfs": 30}
 
 
 def fake_stat(path):
@@ -45,7 +46,8 @@ def fake_stat(path):
 
 def fake_statvfs(path):
     blocks = SIZE.get(path, 1) * 1000
-    return types.SimpleNamespace(f_blocks=blocks, f_frsize=1024, f_bavail=blocks // 2)
+    return types.SimpleNamespace(f_blocks=blocks, f_frsize=1024,
+                                 f_bfree=blocks // 2, f_bavail=blocks // 2)
 
 
 class DiskTest(unittest.TestCase):
@@ -68,7 +70,7 @@ class DiskTest(unittest.TestCase):
 
     def test_only_real_block_devices(self):
         self.assertEqual(nagisafetch.real_mounts(),
-                         ["/", "/boot", "/home", "/mnt/data"])
+                         ["/", "/boot", "/home", "/mnt/data", "/mnt/zfs"])
 
     def test_bind_mount_deduped_by_device(self):
         # /var/lib/bind 和 /home 是同一个 /dev/sda3，只该留一处
@@ -91,11 +93,40 @@ class DiskTest(unittest.TestCase):
         nagisafetch._DISK_SHOW_ALL = True
         rows, _ = nagisafetch.f_disk()
         self.assertEqual([r[0] for r in rows],
-                         ["Disk (/)", "Disk (/boot)", "Disk (/home)", "Disk (/mnt/data)"])
+                         ["Disk (/)", "Disk (/boot)", "Disk (/home)",
+                          "Disk (/mnt/data)", "Disk (/mnt/zfs)"])
 
     def test_root_sorts_first(self):
         rows, _ = nagisafetch.f_disk()
         self.assertEqual(rows[0][0], "Disk (/)")
+
+    def test_zfs_dataset_not_dropped(self):
+        # ZFS 的设备名是 pool/dataset，不以 /dev/ 开头，不能因此被过滤
+        self.assertIn("/mnt/zfs", nagisafetch.real_mounts())
+
+    def test_one_broken_mount_does_not_kill_the_field(self):
+        # 单个分区 statvfs 失败（掉线、权限、刚被卸载）不能连累其他分区
+        def flaky(path):
+            if path == "/home":
+                raise OSError(5, "Input/output error")
+            return fake_statvfs(path)
+
+        with mock.patch.object(nagisafetch.os, "statvfs", side_effect=flaky):
+            rows, _ = nagisafetch.f_disk()
+        self.assertEqual([r[0] for r in rows], ["Disk (/)"])
+
+
+class MountEscapeTest(unittest.TestCase):
+    """mounts(5) 用八进制转义表示特殊字符，不还原会把路径 stat 错。"""
+
+    def test_octal_escapes(self):
+        unescape = nagisafetch._unescape_mount
+        self.assertEqual(unescape(r"/mnt/a\040b"), "/mnt/a b")
+        self.assertEqual(unescape(r"/mnt/t\011x"), "/mnt/t\tx")
+        self.assertEqual(unescape(r"/mnt/b\134x"), "/mnt/b\\x")
+
+    def test_plain_path_untouched(self):
+        self.assertEqual(nagisafetch._unescape_mount("/home"), "/home")
 
 
 class DiskFallbackTest(unittest.TestCase):

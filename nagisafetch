@@ -24,6 +24,7 @@ Presets:
 Themes:
   单色: arch / nord / dracula / gruvbox / kanagawa / rose
   分组: sora（硬件绿·软件黄·桌面蓝·时间品红，来自 s0raLin/fastfetch-config）
+  Clannad: nagisa（浅粉） / dango（暗红豆沙）
 """
 
 __version__ = "1.0.8"
@@ -1637,6 +1638,11 @@ REAL_FS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "vfat", "exfat
            "ntfs", "ntfs3", "fuseblk", "jfs", "reiserfs", "hfsplus", "apfs", "bcachefs"}
 
 
+def _unescape_mount(path):
+    """mounts(5) 把空格、制表符、换行、反斜杠写成 \\040 \\011 \\012 \\134。"""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), path)
+
+
 def real_mounts():
     """真实分区挂载点，/ 排第一，其余按路径字母序。同一设备只留一处。"""
     found = {}
@@ -1644,8 +1650,11 @@ def real_mounts():
         parts = line.split()
         if len(parts) < 3:
             continue
-        dev, mnt, fstype = parts[0], parts[1].replace("\\040", " "), parts[2]
-        if fstype not in REAL_FS or not dev.startswith("/dev/"):
+        dev, mnt, fstype = parts[0], _unescape_mount(parts[1]), parts[2]
+        if fstype not in REAL_FS:
+            continue
+        # ZFS 的设备名是 pool/dataset，不走 /dev/；其余必须是块设备
+        if fstype != "zfs" and not dev.startswith("/dev/"):
             continue
         try:
             st = os.stat(mnt)
@@ -1663,31 +1672,41 @@ def disk_line(mnt, label):
     total = st.f_blocks * st.f_frsize
     if total <= 0:
         return None
-    free = st.f_bavail * st.f_frsize
+    # f_bfree 含 root 保留块，f_bavail 是普通用户真正能用的。占用率按
+    # used/(used+avail) 算，和 df 一致；拿 total 当分母会把保留块算成已用。
+    free = st.f_bfree * st.f_frsize
+    avail = st.f_bavail * st.f_frsize
     used = total - free
-    pct = used / total * 100
+    pct = used / (used + avail) * 100 if used + avail > 0 else 0.0
     return f"Disk ({label})", f"{human_bytes(used)} / {human_bytes(total)} ({pct:.0f}%)", pct
 
 
 def f_disk():
-    """默认只报 / 和 /home；-c all 时铺开所有真实分区。"""
-    try:
-        if is_termux():
-            # Termux: / 是只读系统分区，改用 $HOME（真正的用户数据分区）
-            row = disk_line(os.environ.get("HOME", "/"), "~")
-            return ([row] if row else None), None
+    """默认只报 / 和 /home；-c all 时铺开所有真实分区。
+
+    每个挂载点单独兜底：NFS 掉线、权限不足、挂载点刚被卸载都会让 statvfs
+    抛异常，一个分区读不到不该把整个 Disk 字段拖没。
+    """
+    if is_termux():
+        # Termux: / 是只读系统分区，改用 $HOME（真正的用户数据分区）
+        rows = [_safe_disk_line(os.environ.get("HOME", "/"), "~")]
+    else:
         mounts = real_mounts()
         if not _DISK_SHOW_ALL:
             mounts = [m for m in mounts if m in ("/", "/home")]
         if not mounts:
             # 容器里根是 overlay，一个真实块设备都找不到，至少别让字段消失
             mounts = ["/"]
-        rows = [r for r in (disk_line(m, m) for m in mounts) if r]
-        return (rows or None), None
-    except Exception:
-        return None, None
-    except Exception:
-        return None, None
+        rows = [_safe_disk_line(m, m) for m in mounts]
+    rows = [r for r in rows if r]
+    return (rows or None), None
+
+
+def _safe_disk_line(mnt, label):
+    try:
+        return disk_line(mnt, label)
+    except (OSError, ValueError):
+        return None
 
 def f_up():
     try:

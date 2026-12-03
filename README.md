@@ -8,7 +8,7 @@
 
 查系统信息的小工具。纯 Python 标准库写的，一个依赖都不用装。Linux / Termux / Windows 三端共用同一份脚本，Windows 下自动切到原生适配层。
 
-布局这套是从 [fastfetch](https://github.com/fastfetch-cli/fastfetch) 那儿学来的，`-c PRESET` 选预设，检测不到的字段直接跳过，不写死某个发行版或桌面环境。31 个字段、7 套主题、6 个 ASCII logo，也能贴一张 PNG 当 logo（kitty / ansi / sixel 三种图片协议）。
+布局这套是从 [fastfetch](https://github.com/fastfetch-cli/fastfetch) 那儿学来的，`-c PRESET` 选预设，检测不到的字段直接跳过，不写死某个发行版或桌面环境。31 个字段、9 套主题、8 个 ASCII logo，也能贴一张 PNG 当 logo（kitty / ansi / sixel 三种图片协议）。
 
 ```
 ✦ hardware
@@ -36,7 +36,7 @@
 ## 它能干什么
 
 - 预设照着 fastfetch 做。`-c default|minimal|all|sora`，`-c all` 把所有字段都列出来。
-- 7 套主题。arch、nord、dracula、gruvbox、kanagawa、rose 是单色，sora 是分组四色。
+- 9 套主题。arch、nord、dracula、gruvbox、kanagawa、rose 是单色，sora 是分组四色，nagisa 和 dango 是 Clannad 彩蛋配色。
 - 自动检测发行版、WM 等，读不到就跳过这一项。
 - Termux 上也能跑。
 - 图片 logo 用 `--logo-image` 传 PNG，支持 kitty graphics、ansi 真彩半块、Sixel 三种协议；Windows Terminal 与 SSH 走 ansi，抗重绘不崩坏
@@ -197,7 +197,7 @@ nagisafetch --logo-protocol ansi --logo-image ~/wallpaper.png --logo-image-width
 
 ## 更新
 
-1.0.8 补了一份合规文件。ASCII 字符画来自 fastfetch，MIT 要求分发时把版权行和许可全文一起附上，之前只在 README 里提了一句，现在单列 NOTICE，LICENSE 末尾也指向它。README 的 License 段补了归属，并写明本项目与各发行版官方、Key / VisualArts 都没有关联。代码只动了注释措辞，行为没有变化。
+1.0.8 补了一份版权声明文件。ASCII 字符画来自 fastfetch，MIT 要求分发时把版权行和许可全文一起附上，之前只在 README 里提了一句，现在单列 NOTICE，LICENSE 末尾也指向它。README 的 License 段补了归属，并写明本项目与各发行版官方、Key / VisualArts 都没有关联。代码只动了注释措辞，行为没有变化。
 
 1.0.7 修了两个 logo 的老毛病。Ubuntu 机器上一直显示 Debian 的螺旋：`/etc/os-release` 里 `ID_LIKE=debian` 排在前面被整串匹配先命中，写好的 ubuntu 分支从 1.0.0 起就没执行过，现在先看 `ID=` 字段。并排布局下文字会跟着 logo 每行长度左右跳：拼文字前没有把 logo 行补齐到最宽，Arch、Debian 这种宽窄不一的字符画会排成好几条竖线，现在补齐了。顺带给 Ubuntu 补上它自己的「朋友之环」logo（`--logo ubuntu`）。另外，`default-args` 里配了 `--logo-image` 之后，命令行再敲 `--logo` 一直没反应，图片会把它顶掉，`--logo off` 也关不掉，现在显式写了 `--logo` 就以它为准。`Disk` 以前只算 `/`，分区装在别处的机器完全看不到。现在按 `/proc/mounts` 读真实分区，默认报 `/` 和 `/home` 两个，`-c all` 才铺开全部；tmpfs、overlay、fuse 这类虚拟挂载会被过滤掉。`--help` 也补全了：logo、预设、主题现在从代码里现算，不会再漏。补了对应的回归测试，覆盖列对齐、发行版识别、参数优先级、磁盘解析和帮助文本。
 
