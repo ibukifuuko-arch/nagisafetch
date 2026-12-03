@@ -12,8 +12,9 @@ Usage:
               [--list-presets] [--list-themes] [--list-fields]
 
   --logo-position auto 按终端宽度自适应：窄终端把 logo 挪到顶部，宽终端并排（默认）
-  --logo-protocol      图片协议：auto 自动；ansi 用真彩半块字符(WT/SSH 最稳)；
-                       kitty 需 kitty/WezTerm；sixel 画质好但兼容性差
+  --logo-protocol      图片协议：auto 自动选（kitty > sixel > ansi）；
+                       ansi 真彩半块字符（SSH 最稳）；sixel 像素级真彩
+                       （Windows Terminal 1.22+ / Konsole 22.04+）；kitty 需 kitty/WezTerm
 
 Presets:
   default   常用字段（默认）
@@ -1306,9 +1307,24 @@ def _sixel_encode(w, h, idx, palette):
         parts.append("$")  # 进到下一 band
     return "".join(parts)
 
-def sixel_image_escape(path, width=40, px_per_col=10):
+def sixel_cell_px():
+    """每个字符格的像素尺寸 (宽, 高)，用来把 --logo-image-width（列数）换算成像素。
+
+    Sixel 按像素绘制，终端再把它映射回字符格，所以格子尺寸猜错会让图和文字
+    错位：宁可略小也别撑破布局。Windows Terminal 默认字体约 10×20；
+    Konsole / foot 的等宽字体常见 8×17、8×16。
+    """
+    if os.environ.get("WT_SESSION"):
+        return 10, 20
+    kv = os.environ.get("KONSOLE_VERSION", "")
+    if kv.isdigit() and int(kv) >= 220400:
+        return 8, 17
+    return 8, 16
+
+
+def sixel_image_escape(path, width=40, px_per_col=10, px_per_row=20):
     """把 PNG 编码成 Sixel 数据流。返回 (序列, 占用行数, 占用列数)；失败 (None,0,0)。
-    px_per_col：每个字符列分配的像素数，Windows Terminal 默认字体下 10 较合适。
+    px_per_col / px_per_row：字符格的像素尺寸，Windows Terminal 默认约 10×20。
     """
     try:
         with open(os.path.expanduser(path), "rb") as fh:
@@ -1330,7 +1346,8 @@ def sixel_image_escape(path, width=40, px_per_col=10):
     # DCS: P0=9 表示 1:1 像素宽高比（0=默认 2:1，竖图会被拉长一倍而崩坏）；
     #      P1=1 保持透明（像素0不动，避免透明背景被填黑）；P2/P3=像素宽高；ST=\033\\
     seq = "\033P9;1;%d;%dq" % (pw, ph) + body + "\033\\"
-    return seq, max(1, (ph + 19) // 20), width  # 行高按 cell≈20px 估算
+    cell_h = max(1, int(px_per_row))
+    return seq, max(1, (ph + cell_h - 1) // cell_h), width
 
 def ansi_halfblock_escape(path, width=40):
     """把 PNG 编码成 ANSI 真彩半块字符（▀）序列，返回 (文本, 行数, 列数)。
@@ -1377,12 +1394,31 @@ def ansi_halfblock_escape(path, width=40):
 
 
 def sixel_ok():
-    """当前终端是否可能支持 Sixel。SSH 时服务端环境变量不可靠，返回 True 仅表
-    「值得尝试」，由 --logo-protocol 显式指定来保证；自动模式下只在 Windows 启用。
+    """当前终端是否支持 Sixel 图形协议。
+
+    Windows Terminal 从 1.22 起内置 Sixel（ConPTY 侧解析，不需要额外插件），
+    Konsole 22.04 起也支持。这两个是最常见的场景。
+
+    判断只靠环境变量，因为没法向终端发 DA1 查询又等回复——那会引入超时和
+    用户按键竞争。SSH 会把大部分终端标识过滤掉，所以远端一律当不支持，
+    退回 ANSI 半块：误判成支持的代价是终端里留一块空白，比画质差更难受。
+    拿不准的用户可以 --logo-protocol sixel 强制指定，或设
+    NAGISAFETCH_NO_SIXEL=1 关掉自动检测。
     """
+    if os.environ.get("NAGISAFETCH_NO_SIXEL"):
+        return False
+    # Windows Terminal：版本号拿不到，只能按存在性判断（1.22 以下会忽略序列）
     if os.environ.get("WT_SESSION"):
         return True
-    return IS_WIN
+    kv = os.environ.get("KONSOLE_VERSION", "")
+    if kv.isdigit() and int(kv) >= 220400:   # Konsole 22.04 起
+        return True
+    if os.environ.get("TERM_PROGRAM") == "iTerm.app":
+        return True
+    term = os.environ.get("TERM", "").lower()
+    if term.startswith(("foot", "mlterm", "yaft", "contour", "xterm-sixel")):
+        return True
+    return False
 
 def kitty_image_escape(path, width=40, height=None, align="left"):
     """用 kitty graphics 协议的 kitty-direct 方式显示图片，做法参照 fastfetch image.c:387。
@@ -2523,8 +2559,9 @@ def main():
                     help="用 PNG 图片代替字符 logo（协议由 --logo-protocol 决定）；"
                          "显式给了 --logo 时以 --logo 为准")
     ap.add_argument("--logo-protocol", choices=("auto", "kitty", "sixel", "ansi"), default="auto",
-                    help="图片协议：auto 自动；ansi 真彩半块字符(Windows Terminal/SSH 最稳，推荐)；"
-                         "sixel 画质高但 WT 上易崩坏；kitty 需 kitty/WezTerm")
+                    help="图片协议：auto 自动选（kitty > sixel > ansi）；"
+                         "sixel 像素级真彩，Windows Terminal 1.22+ / Konsole 22.04+ 原生支持；"
+                         "ansi 真彩半块字符，SSH 和一切终端最稳；kitty 需 kitty/WezTerm")
     ap.add_argument("--logo-image-width", type=int, default=40,
                     help="图片 logo 字符宽度，默认 40（高度按比例推算）")
     ap.add_argument("--logo-position", choices=("auto", "left", "top"), default="auto",
@@ -2624,13 +2661,18 @@ def main():
     if args.logo_image:
         want = args.logo_protocol
         if want == "auto":
-            # kitty 终端用原生协议（画质最好）；其余一律用 ansi 真彩半块——
-            # 普通文本、抗滚动重绘，Windows Terminal/SSH/大多数终端通吃。
-            # sixel 只在显式指定时启用：WT 的多图层 sixel 兼容性差，不进 auto。
+            # kitty 终端用原生协议（画质最好，数据走文件路径让终端自己读）；
+            # 其次是 Sixel——Windows Terminal 1.22+ / Konsole 22.04+ 原生支持，
+            # 像素级真彩，比 ANSI 半块的采样密度高两个数量级；
+            # 其余一律用 ANSI 真彩半块——普通文本、抗滚动重绘、SSH 通吃。
             if kitty_graphics_ok():
                 proto = "kitty"
-            elif os.environ.get("TERM", "").lower() in ("", "dumb"):
+            elif not IS_WIN and os.environ.get("TERM", "").lower() in ("", "dumb"):
+                # 管道/哑终端：吐转义没有意义。Windows 上 TERM 天然为空
+                # （ConPTY 不设这个变量），不能拿它当「没有终端」的证据。
                 proto = None
+            elif sixel_ok():
+                proto = "sixel"
             else:
                 proto = "ansi"
         else:
@@ -2656,7 +2698,10 @@ def main():
                 elif proto == "ansi":
                     seq, rows, cols = ansi_halfblock_escape(args.logo_image, width=args.logo_image_width)
                 else:
-                    seq, rows, cols = sixel_image_escape(args.logo_image, width=args.logo_image_width)
+                    _cw, _ch = sixel_cell_px()
+                    seq, rows, cols = sixel_image_escape(
+                        args.logo_image, width=args.logo_image_width,
+                        px_per_col=_cw, px_per_row=_ch)
             except (ValueError, IndexError, OverflowError, struct.error, zlib.error) as exc:
                 print(f"logo-image: 渲染失败，退回 ASCII（{exc}）", file=sys.stderr)
                 seq, rows, cols = None, 0, 0

@@ -39,7 +39,7 @@
 - 9 套主题。arch、nord、dracula、gruvbox、kanagawa、rose 是单色，sora 是分组四色，nagisa 和 dango 是 Clannad 彩蛋配色。
 - 自动检测发行版、WM 等，读不到就跳过这一项。
 - Termux 上也能跑。
-- 图片 logo 用 `--logo-image` 传 PNG，支持 kitty graphics、ansi 真彩半块、Sixel 三种协议；Windows Terminal 与 SSH 走 ansi，抗重绘不崩坏
+- 图片 logo 用 `--logo-image` 传 PNG，支持 kitty graphics、Sixel、ansi 真彩半块三种协议；kitty 系终端与 Windows Terminal 1.22+ 自动走原生协议，SSH 和其余终端退回 ansi，抗重绘不崩坏
 - 窗口窄的时候 logo 自动挪到顶上，不跟文字挤一块。
 
 ## 安装
@@ -132,18 +132,30 @@ nagisafetch --list-fields        # 列出所有可用字段
 # kitty / WezTerm：自动识别，走 kitty graphics 协议
 nagisafetch --logo-image ~/wallpaper.png --logo-image-width 22
 
-# Windows Terminal（含 SSH 到 Windows）：默认走 ansi 真彩半块
-nagisafetch --logo-protocol ansi --logo-image ~/wallpaper.png --logo-image-width 22
+# Windows Terminal 1.22+ / Konsole 22.04+：自动识别，走 Sixel（像素级真彩）
+nagisafetch --logo-image ~/wallpaper.png --logo-image-width 22
+
+# 其他终端（含 SSH）：自动退回 ansi 真彩半块
+nagisafetch --logo-image ~/wallpaper.png --logo-image-width 22
 ```
 
 只收 PNG，JPEG 得先转一下。`--logo-protocol` 四个值：
 
 | 值 | 行为 |
 |---|---|
-| `auto`（默认） | kitty 终端用 kitty，其余一律用 ansi 真彩半块 |
+| `auto`（默认） | 按终端能力选：kitty > sixel > ansi |
 | `kitty` | 强制 kitty graphics，终端不支持就退回 ASCII |
-| `ansi` | 真彩半块字符画图片，Windows Terminal / SSH 最稳，不会崩坏 |
-| `sixel` | 强制 Sixel，画质高但兼容性差，慎选 |
+| `sixel` | 强制 Sixel，画质最好，但终端不支持时会留一块空白 |
+| `ansi` | 真彩半块字符画图片，SSH 和一切终端最稳，不会崩坏 |
+
+Sixel 的自动检测看环境变量：`WT_SESSION`（Windows Terminal）、`KONSOLE_VERSION` ≥ 220400、`TERM` 为 `foot`/`mlterm`/`yaft`、`TERM_PROGRAM=iTerm.app`。SSH 会把这些标识过滤掉，所以远端一律当不支持，走 ansi——这是故意的，误判成支持的代价是终端里一块空白，比画质差更难受。
+
+终端明明支持却被判成不支持（或者反过来），显式指定就好：
+
+```bash
+nagisafetch --logo-protocol sixel --logo-image ~/wallpaper.png   # 强制
+NAGISAFETCH_NO_SIXEL=1 nagisafetch                                # 关掉自动检测
+```
 
 宽度用 `--logo-image-width` 调，高度按比例算。
 
@@ -191,7 +203,7 @@ nagisafetch --logo-protocol ansi --logo-image ~/wallpaper.png --logo-image-width
 - 启动快，不冷启 PowerShell。
 - 台式机没电池时 `Battery` 字段自动跳过，不会显示 `-1%`。
 - 温度默认跳过，设 `NF_WIN_WMI_TEMP=1` 可开启。
-- Windows Terminal 不支持 kitty 协议，图片 logo 走 `--logo-protocol ansi`（默认就是）。SSH 到本机跑时，本地不需要放那张图。
+- Windows Terminal 1.22 起原生支持 Sixel，图片 logo 会自动走 Sixel；更老的版本（以及 ConHost）走 `--logo-protocol ansi`。SSH 到本机跑时拿不到终端标识，一律 ansi，本地也不需要放那张图。
 - 字体建议 Nerd Font（如 JetBrainsMono NFM）。
 - 默认参数文件除了 `~\.config\nagisafetch\default-args`，也认 `%APPDATA%\nagisafetch\default-args`。
 
