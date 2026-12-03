@@ -66,7 +66,7 @@ class ImageRenderTests(unittest.TestCase):
     """图片渲染的集成路径：极端宽高比不能把解码层的异常冒到调用方。"""
 
     def _tall_png(self):
-        # 1x1000 细长图，曾令 ansi 路径 ph=37500、pw*ph=150 万而抛 ValueError。
+        # 1x1000 细长图：缩放目标曾算到 150 万像素而抛 ValueError，不能让异常冒出来。
         raw = b"".join(b"\x00\xff\x00\x00\xff" for _ in range(1000))
         data = png(1, 1000, 8, 6, raw)
         tmp = tempfile.TemporaryDirectory()
@@ -74,14 +74,6 @@ class ImageRenderTests(unittest.TestCase):
         path = pathlib.Path(tmp.name) / "tall.png"
         path.write_bytes(data)
         return str(path)
-
-    def test_ansi_handles_tall_image_without_crash(self):
-        path = self._tall_png()
-        seq, rows, cols = nagisafetch.ansi_halfblock_escape(path, width=40)
-        self.assertIsNotNone(seq)
-        self.assertGreater(rows, 0)
-        self.assertEqual(cols, 40)
-        self.assertLessEqual(rows * 2 * cols, 500_000)
 
     def test_sixel_handles_tall_image_without_crash(self):
         path = self._tall_png()

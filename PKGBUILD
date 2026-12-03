@@ -2,7 +2,7 @@
 # 仅作打包示例，未发布到 AUR（AUR 已停止新用户注册）。
 # pkgver 与 sha256sums 在打 tag 之后手动对齐，不会自动跟随源码里的 __version__。
 pkgname=nagisafetch
-pkgver=1.0.9
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Zero-dependency, themeable system information tool written in Python"
 arch=('any')

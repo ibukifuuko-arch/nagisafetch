@@ -87,7 +87,7 @@ class TitleRenderTests(unittest.TestCase):
             )
             cfg = {"groups": {"system": ["kernel"]},
                    "title": nagisafetch.NAGISA_TITLE,
-                   "subtitle": nagisafetch.NAGISA_SUBTITLE}
+                   "subtitle": "测试用副标题，长度够触发窄终端截断"}  # 台词本体已外置
             return nagisafetch.render(cfg, args, nagisafetch.Palette())
         finally:
             if old is None:
@@ -168,3 +168,26 @@ class HelpTextTest(unittest.TestCase):
     def test_documents_logo_image_priority(self):
         # --logo 会压过 --logo-image，这条规则得写出来，不然用户会以为参数没生效
         self.assertIn("--logo 为准", self._help())
+
+
+class ListLogosTest(unittest.TestCase):
+    """--list-logos 要能直接看出每个 logo 多宽，窄终端不用一个个试。"""
+
+    def _run(self):
+        out = subprocess.run([sys.executable, str(ROOT / "nagisafetch"), "--list-logos"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        return out.stdout
+
+    def test_lists_every_logo_with_width(self):
+        text = self._run()
+        for name, art in nagisafetch.LOGOS.items():
+            with self.subTest(logo=name):
+                w = max(len(line) for line in art)
+                self.assertIn(f"{name}", text)
+                self.assertRegex(text, rf"(?m)^{re.escape(name)}\s+{w} cols$")
+
+    def test_help_mentions_the_flag(self):
+        out = subprocess.run([sys.executable, str(ROOT / "nagisafetch"), "--help"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertIn("--list-logos", out.stdout)

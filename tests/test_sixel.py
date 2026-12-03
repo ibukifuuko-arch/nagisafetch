@@ -143,7 +143,7 @@ class SixelDetectTest(unittest.TestCase):
 
 
 class AutoProtocolTest(unittest.TestCase):
-    """auto 的优先级：kitty > sixel > ansi。"""
+    """auto 的优先级：kitty > sixel > 不画图（ansi 半块已移除）。"""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -176,20 +176,21 @@ class AutoProtocolTest(unittest.TestCase):
     def test_konsole_picks_sixel(self):
         self.assertIn("\033P", self._run(KONSOLE_VERSION="220400", TERM="xterm-256color"))
 
-    def test_unknown_terminal_picks_ansi(self):
+    def test_unknown_terminal_skips_image(self):
+        # 没有 kitty/sixel 就不画图：ANSI 半块已移除，退回字符 logo。
         out = self._run(TERM="xterm-256color")
         self.assertNotIn("\033P", out)
-        self.assertIn("\u2580", out)
+        self.assertNotIn("\u2580", out)
 
     def test_kitty_wins_over_sixel(self):
         out = self._run(KITTY_WINDOW_ID="1", TERM="xterm-kitty", WT_SESSION="8f3c")
         self.assertIn("\033_G", out)
         self.assertNotIn("\033P", out)
 
-    def test_no_sixel_env_falls_back_to_ansi(self):
+    def test_no_sixel_env_skips_image(self):
         out = self._run(WT_SESSION="8f3c", NAGISAFETCH_NO_SIXEL="1")
         self.assertNotIn("\033P", out)
-        self.assertIn("\u2580", out)
+        self.assertNotIn("\u2580", out)
 
 
 class CellSizeTest(unittest.TestCase):

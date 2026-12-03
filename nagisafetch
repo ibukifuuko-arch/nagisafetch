@@ -8,13 +8,12 @@ Usage:
   nagisafetch [-c PRESET] [--theme NAME] [--logo NAME|off] [--no-color]
               [--style grouped|classic] [--bars on|off] [--field KEY ...]
               [--logo-position auto|left|top] [--title TITLE]
-              [--logo-image PNG] [--logo-protocol auto|kitty|sixel|ansi]
-              [--list-presets] [--list-themes] [--list-fields]
+              [--logo-image PNG] [--logo-protocol auto|kitty|sixel]
+              [--list-presets] [--list-themes] [--list-fields] [--list-logos]
 
   --logo-position auto 按终端宽度自适应：窄终端把 logo 挪到顶部，宽终端并排（默认）
-  --logo-protocol      图片协议：auto 自动选（kitty > sixel > ansi）；
-                       ansi 真彩半块字符（SSH 最稳）；sixel 像素级真彩
-                       （Windows Terminal 1.22+ / Konsole 22.04+）；kitty 需 kitty/WezTerm
+  --logo-protocol      图片协议：auto 自动选（kitty > sixel）；都不可用则只画字符 logo
+                       sixel 需 Windows Terminal 1.22+ / Konsole 22.04+；kitty 需 kitty/WezTerm
 
 Presets:
   default   常用字段（默认）
@@ -25,10 +24,10 @@ Presets:
 Themes:
   单色: arch / nord / dracula / gruvbox / kanagawa / rose
   分组: sora（硬件绿·软件黄·桌面蓝·时间品红，来自 s0raLin/fastfetch-config）
-  Clannad: nagisa（浅粉） / dango（暗红豆沙）
+  Clannad: nagisa（浅粉单色） / dango（三色团子：抹茶绿·樱粉·米白，时间组豆沙红）
 """
 
-__version__ = "1.0.9"
+__version__ = "1.1.0"
 
 import argparse
 import base64
@@ -965,6 +964,18 @@ LOGOS = {
         "        `:+ssssssssssssssssss+:",
         "            .-/+oossssoo+/-.",
     ],
+    # 窄终端用：18 列。三个缺口落在上、左下、右下，对应原图的三条「朋友」手臂
+    "ubuntu-small": [
+        "      ..  ..",
+        "   .sNss..ssNs.",
+        "  sNs        sNs",
+        " sNs          sNs",
+        " NN            NN",
+        " sN.          .Ns",
+        "   ss        ss",
+        "   .sNssssssNs.",
+        "      ..ss..",
+    ],
     "debian": [
         '        _,met$$$$$gg.',
         '     ,g$$$$$$$$$$$$$$$P.',
@@ -1352,50 +1363,6 @@ def sixel_image_escape(path, width=40, px_per_col=10, px_per_row=20):
     cell_h = max(1, int(px_per_row))
     return seq, max(1, (ph + cell_h - 1) // cell_h), width
 
-def ansi_halfblock_escape(path, width=40):
-    """把 PNG 编码成 ANSI 真彩半块字符（▀）序列，返回 (文本, 行数, 列数)。
-
-    一个 ▀ 承载 1 列 × 2 行像素：上半用前景色、下半用背景色。输出是普通文本，
-    不依赖 kitty/sixel 图形协议，滚动/窗口重绘/SSH 转发都不会丢失，兼容性最好。
-    透明像素渲染为终端默认前景/背景色，自然融入背景，不会出现黑块。
-    """
-    try:
-        with open(os.path.expanduser(path), "rb") as fh:
-            data = fh.read()
-    except OSError:
-        return None, 0, 0
-    dec = _png_decode(data)
-    if dec is None:
-        return None, 0, 0
-    w, h, rows = dec
-    pw = max(1, min(200, int(width)))
-    # 字符单元格约 1:2，故一个字符行对应 2 行像素。
-    nrows = max(1, round(pw * h / w / 2))
-    # _img_resize 的输出上限是 50 万像素，ph = nrows * 2，故 nrows 最多 25 万 / pw。
-    # 早先这里按 75 万 / pw 算，ph 翻倍后实际到 150 万，细长图会抛 ValueError 崩掉整个程序。
-    nrows = min(nrows, max(1, 250_000 // pw))
-    ph = nrows * 2
-    scaled = _img_resize(w, h, rows, pw, ph)
-    lines = []
-    for ty in range(nrows):
-        parts = []
-        last_fg = last_bg = None
-        for tx in range(pw):
-            r1, g1, b1, a1 = scaled[2 * ty][tx]
-            r2, g2, b2, a2 = scaled[2 * ty + 1][tx]
-            fg = (r1, g1, b1) if a1 >= 128 else None
-            bg = (r2, g2, b2) if a2 >= 128 else None
-            if fg != last_fg:
-                parts.append("\033[38;2;%d;%d;%dm" % fg if fg else "\033[39m")
-                last_fg = fg
-            if bg != last_bg:
-                parts.append("\033[48;2;%d;%d;%dm" % bg if bg else "\033[49m")
-                last_bg = bg
-            parts.append("\u2580")  # ▀ upper half block
-        lines.append("".join(parts) + "\033[0m")
-    return "\n".join(lines), nrows, pw
-
-
 def sixel_ok():
     """当前终端是否支持 Sixel 图形协议。
 
@@ -1404,7 +1371,7 @@ def sixel_ok():
 
     判断只靠环境变量，因为没法向终端发 DA1 查询又等回复——那会引入超时和
     用户按键竞争。SSH 会把大部分终端标识过滤掉，所以远端一律当不支持，
-    退回 ANSI 半块：误判成支持的代价是终端里留一块空白，比画质差更难受。
+    退回字符 logo：误判成支持的代价是满屏乱码，比没图更难受。
     拿不准的用户可以 --logo-protocol sixel 强制指定，或设
     NAGISAFETCH_NO_SIXEL=1 关掉自动检测。
     """
@@ -2253,7 +2220,43 @@ THEMES = {
 }
 
 NAGISA_TITLE = "古河渚"
-NAGISA_SUBTITLE = "让我带你去吧，这座小镇，愿望实现的地方……"
+
+# 台词池：程序本体不放任何原作台词，改从外部文件读。默认空，用户自己往里写。
+# 查找顺序：$NAGISAFETCH_QUOTES → ~/.config/nagisafetch/quotes.txt → 仓库 examples/quotes.txt
+def quote_sources():
+    """环境变量指定路径时只认它，避免"文件写错位置却悄悄读了别的"这种迷惑行为。"""
+    env = os.environ.get("NAGISAFETCH_QUOTES", "")
+    if env:
+        return (env,)
+    return (
+        "~/.config/nagisafetch/quotes.txt",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "quotes.txt"),
+    )
+
+
+def load_quotes():
+    """读台词池；文件不存在就继续找下一个，存在但没内容则返回空列表。"""
+    for cand in quote_sources():
+        if not cand:
+            continue
+        p = Path(os.path.expanduser(cand))
+        try:
+            if not p.is_file():
+                continue
+            lines = [ln.strip() for ln in
+                     p.read_text(encoding="utf-8", errors="replace").splitlines()]
+        except OSError:
+            continue
+        return [ln for ln in lines if ln and not ln.startswith("#")]
+    return []
+
+
+def pick_quote(lines):
+    """按日期取一句：同一天里连按几次都是同一句，隔天换。"""
+    if not lines:
+        return ""
+    t = time.localtime()
+    return lines[(t.tm_year * 366 + t.tm_yday) % len(lines)]
 
 # 分组配色：硬件绿 / 软件黄 / 桌面蓝 / 时间品红（来自 s0raLin/fastfetch-config）
 # 键同时兼容 default/all 预设的组名（system/network），让 --theme sora 在任何预设下都上色
@@ -2269,8 +2272,15 @@ GROUP_THEMES = {
     # 暗红重音：红色发夹 / 豆沙馅，盖住各预设的全部组名
     "nagisa": {g: (198, 84, 104) for g in
                ("hardware", "software", "desktop", "time", "system", "network")},
-    "dango": {g: (198, 84, 104) for g in
-              ("hardware", "software", "desktop", "time", "system", "network")},
+    # 三色团子：抹茶绿 / 樱粉 / 米白，时间组用豆沙红收尾（dango 串上的那点馅）
+    "dango": {
+        "hardware": (134, 179, 120),
+        "software": (247, 182, 194),
+        "desktop": (245, 240, 230),
+        "time": (198, 84, 104),
+        "system": (134, 179, 120),
+        "network": (247, 182, 194),
+    },
 }
 
 # --------------------------------------------------------------------------
@@ -2341,7 +2351,6 @@ def render(cfg, args, pal):
     # 图片 logo 支持 left/top/auto，与字符 logo 使用相同的布局语义。
     img_seq = getattr(args, "_img_seq", None)
     if img_seq:
-        proto_used = getattr(args, "img_protocol_used", None)
         img_w = args._img_cols
         text_lines = []
         if cfg.get("title"):
@@ -2375,13 +2384,6 @@ def render(cfg, args, pal):
             position = "top"  # 同字符 logo：并排塞不下就回退顶部，别整屏换行
 
         if position == "top":
-            if proto_used == "ansi":
-                out_lines = img_seq.split("\n")
-                if text_lines:
-                    out_lines.append("")
-                    out_lines.extend((t if args.no_trim else trim_visible(t, cols)).rstrip()
-                                     for t in text_lines)
-                return "\n".join(out_lines)
             # kitty/sixel 在绘图层输出；按估算图片行高将文字放到图片下方。
             img_rows = max(1, int(getattr(args, "_img_rows", 1)))
             out = "\033[2J\033[3J\033[H" + img_seq
@@ -2389,21 +2391,6 @@ def render(cfg, args, pal):
             out += "\n".join((t if args.no_trim else trim_visible(t, cols)).rstrip()
                              for t in text_lines)
             return out
-
-        # left：ANSI 图片是普通文本，kitty/sixel 则由终端绘图层绘制。
-        if proto_used == "ansi":
-            img_lines = img_seq.split("\n")
-            out_lines = []
-            n = max(len(img_lines), len(text_lines))
-            for i in range(n):
-                left = img_lines[i] if i < len(img_lines) else ""
-                right = text_lines[i] if i < len(text_lines) else ""
-                if right:
-                    tt = right if args.no_trim else trim_visible(right, max(1, cols - img_w - gap))
-                    out_lines.append(left + " " * gap + tt.rstrip())
-                else:
-                    out_lines.append(left.rstrip())
-            return "\n".join(out_lines)
 
         text_col = img_w + gap
         avail = max(1, cols - text_col - 1)
@@ -2427,9 +2414,15 @@ def render(cfg, args, pal):
     except Exception:
         cols = 80
 
-    # 终端比 logo 还窄：画出来只会整块换行，直接不画
+    # 终端比 logo 还窄：先找同名的小号（ubuntu → ubuntu-small），实在没有才不画
     if logo and logo_w > cols:
-        logo_src, logo, logo_w = [], [], 0
+        small = LOGOS.get(f"{args.logo}-small")
+        if small:
+            logo_src = [(l, None) for l in small]
+            logo = [pair[0] for pair in logo_src]
+            logo_w = max((len(l) for l in logo), default=0)
+        if logo_w > cols:
+            logo_src, logo, logo_w = [], [], 0
 
     # 先把文字行拼好（未截断），用于测量自然宽度并给两种布局复用
     text_rows = []
@@ -2548,7 +2541,7 @@ def main():
             "  nagisafetch -c all                 全部字段\n"
             "  nagisafetch --logo ubuntu          指定字符 logo\n"
             "  nagisafetch -c all --theme sora    四色分组\n"
-            "\n更多: --list-presets / --list-themes / --list-fields"
+            "\n更多: --list-presets / --list-themes / --list-fields / --list-logos"
         ),
     )
     ap.add_argument("--version", action="version", version=f"nagisafetch {__version__}")
@@ -2561,10 +2554,10 @@ def main():
     ap.add_argument("--logo-image", metavar="PNG",
                     help="用 PNG 图片代替字符 logo（协议由 --logo-protocol 决定）；"
                          "显式给了 --logo 时以 --logo 为准")
-    ap.add_argument("--logo-protocol", choices=("auto", "kitty", "sixel", "ansi"), default="auto",
-                    help="图片协议：auto 自动选（kitty > sixel > ansi）；"
-                         "sixel 像素级真彩，Windows Terminal 1.22+ / Konsole 22.04+ 原生支持；"
-                         "ansi 真彩半块字符，SSH 和一切终端最稳；kitty 需 kitty/WezTerm")
+    ap.add_argument("--logo-protocol", default="auto", metavar="auto|kitty|sixel",
+                    help="图片协议：auto 自动选（kitty > sixel）；"
+                         "sixel 需 Windows Terminal 1.22+ / Konsole 22.04+；"
+                         "kitty 需 kitty/WezTerm（旧值 ansi 已移除，退回字符 logo）")
     ap.add_argument("--logo-image-width", type=int, default=40,
                     help="图片 logo 字符宽度，默认 40（高度按比例推算）")
     ap.add_argument("--logo-position", choices=("auto", "left", "top"), default="auto",
@@ -2583,6 +2576,7 @@ def main():
     ap.add_argument("--list-presets", action="store_true", help="列出可用预设")
     ap.add_argument("--list-themes", action="store_true", help="列出可用主题")
     ap.add_argument("--list-fields", action="store_true", help="列出可用字段名")
+    ap.add_argument("--list-logos", action="store_true", help="列出可用字符 logo")
     # 默认参数文件：~/.config/nagisafetch/default-args 里写命令行参数（shell 风格，支持引号）。
     # 前置到 argv，用户显式参数在后会覆盖。文件不存在则无影响（AstrBot/Termux 不受牵连）。
     # 兼容旧路径 ~/.config/sysfetch/default-args（老用户升级不丢配置）。
@@ -2608,8 +2602,8 @@ def main():
     # 是另一条独立参数，会照样生效并把字符 logo 顶掉，用户会以为 --logo 没起作用。
     if any(a == "--logo" or a.startswith("--logo=") for a in user_argv):
         args.logo_image = None
-    # 防止极端宽度参数令图片渲染申请过多内存；也不能比终端还宽——ansi 图片是
-    # 普通文本，超过终端宽度会换行，整块图就碎了。
+    # 防止极端宽度参数令图片渲染申请过多内存；也不能比终端还宽——Sixel 是按列
+    # 定位的，超出终端宽度会被裁掉，图和文字就对不上了。
     try:
         _term_cols = shutil.get_terminal_size(fallback=(80, 24)).columns
     except Exception:
@@ -2624,6 +2618,12 @@ def main():
         return
     if args.list_fields:
         print("available fields:", ", ".join(sorted(FIELDS)))
+        return
+    if args.list_logos:
+        # 顺带报出每个 logo 的宽度，窄终端一眼看出塞不塞得下
+        for name, art in LOGOS.items():
+            w = max((len(line) for line in art), default=0)
+            print(f"{name:<14} {w} cols")
         return
 
     global _GPU_SHOW_ALL, _DISK_SHOW_ALL
@@ -2642,10 +2642,14 @@ def main():
         args.style = cfg.get("style", "grouped")
     if args.title:
         cfg["title"] = args.title
-    # CLANNAD 彩蛋主题：只在缺 title/subtitle 时补上，用户自带配置优先
+    # CLANNAD 彩蛋主题：只在缺 title/subtitle 时补上，用户自带配置优先。
+    # 台词一律来自外部 quotes.txt，程序里不留原作文本。
     if args.theme in ("nagisa", "dango"):
         cfg.setdefault("title", NAGISA_TITLE)
-        cfg.setdefault("subtitle", NAGISA_SUBTITLE)
+        if not cfg.get("subtitle"):
+            quote = pick_quote(load_quotes())
+            if quote:
+                cfg["subtitle"] = quote
     if args.logo is None:
         args.logo = detect_logo()
     if args.logo != "off" and args.logo not in LOGOS:
@@ -2656,18 +2660,22 @@ def main():
     # 照做，结果是图没画出来、ASCII logo 也被跳过，等于整个 logo 都没了。
     args._img_seq = args._img_rows = args._img_cols = None
     if args.no_color and args.logo_image:
-        # --no-color 是给管道和日志准备的，图片 logo 三种协议吐的都是转义序列
-        # （ansi 半块还带真彩色），重定向到文件就是满屏乱码。干脆退回字符 logo，
-        # 并说明一句，免得用户以为 --logo-image 配置没生效。
+        # --no-color 是给管道和日志准备的，图片 logo 吐的都是转义序列，
+        # 重定向到文件就是满屏乱码。干脆退回字符 logo，并说明一句，
+        # 免得用户以为 --logo-image 配置没生效。
         print("logo-image: --no-color 下不渲染图片，改用字符 logo", file=sys.stderr)
+        args.logo_image = None
+    if args.logo_image and args.logo_protocol == "ansi":
+        # 兼容老的 default-args：ansi 半块图观感太差，1.1.0 起移除，
+        # 但老配置里写着这个值时不能直接崩，提示一句退回字符 logo。
+        print("logo-image: ansi 半块图已移除（观感太差），退回字符 logo", file=sys.stderr)
         args.logo_image = None
     if args.logo_image:
         want = args.logo_protocol
         if want == "auto":
             # kitty 终端用原生协议（画质最好，数据走文件路径让终端自己读）；
-            # 其次是 Sixel——Windows Terminal 1.22+ / Konsole 22.04+ 原生支持，
-            # 像素级真彩，比 ANSI 半块的采样密度高两个数量级；
-            # 其余一律用 ANSI 真彩半块——普通文本、抗滚动重绘、SSH 通吃。
+            # 其次是 Sixel——Windows Terminal 1.22+ / Konsole 22.04+ 原生支持。
+            # 两者都不可用就不画图：ANSI 半块马赛克已移除，直接用字符 logo。
             if kitty_graphics_ok():
                 proto = "kitty"
             elif not IS_WIN and os.environ.get("TERM", "").lower() in ("", "dumb"):
@@ -2677,17 +2685,22 @@ def main():
             elif sixel_ok():
                 proto = "sixel"
             else:
-                proto = "ansi"
-        else:
+                proto = "none"
+        elif want in ("kitty", "sixel"):
             proto = want
             # 显式 kitty 但终端不支持：给出更具体的提示（下面不重复打通用提示）
             if want == "kitty" and not kitty_graphics_ok():
-                print("logo-image: 当前终端不支持 kitty 协议（用 kitty/WezTerm 或 "
-                      "--logo-protocol ansi），退回 ASCII logo", file=sys.stderr)
+                print("logo-image: 当前终端不支持 kitty 协议（需 kitty/WezTerm），"
+                      "退回字符 logo", file=sys.stderr)
                 proto = "off"
+        else:
+            print(f"logo-image: 未知协议 {want}，退回字符 logo", file=sys.stderr)
+            proto = "off"
         if proto is None:
-            print("logo-image: 当前终端无可用图片协议，退回 ASCII logo"
-                  "（可试 --logo-protocol ansi）", file=sys.stderr)
+            print("logo-image: 当前终端无可用的图形输出，退回字符 logo", file=sys.stderr)
+            args.logo_image = None
+        elif proto == "none":
+            print("logo-image: 当前终端不支持 kitty/sixel，退回字符 logo", file=sys.stderr)
             args.logo_image = None
         elif proto == "off":
             args.logo_image = None
@@ -2698,8 +2711,6 @@ def main():
                 if proto == "kitty":
                     seq, rows = kitty_image_escape(args.logo_image, width=args.logo_image_width)
                     cols = args.logo_image_width
-                elif proto == "ansi":
-                    seq, rows, cols = ansi_halfblock_escape(args.logo_image, width=args.logo_image_width)
                 else:
                     _cw, _ch = sixel_cell_px()
                     seq, rows, cols = sixel_image_escape(

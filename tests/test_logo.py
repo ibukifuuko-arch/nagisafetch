@@ -164,13 +164,48 @@ class ExplicitLogoTest(unittest.TestCase):
         self.assertIn("logo-image", out.stderr)
 
     def test_no_color_skips_image(self):
-        # --no-color 是给管道和日志用的。图片 logo 吐的是转义序列，ansi 半块
-        # 还带真彩色，重定向到文件就是乱码——这时候必须退回字符 logo。
+        # --no-color 是给管道和日志用的。图片 logo 吐的是转义序列，重定向到
+        # 文件就是乱码——这时候必须退回字符 logo。
         out = self._run([])
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         self.assertNotIn("\x1b[38;2;", out.stdout, "无色输出里不该出现真彩色序列")
         self.assertIn("no-color", out.stderr, "应该提示为什么没画图片")
         self.assertIn("✦", out.stdout, "应该退回字符 logo")
+
+
+class SmallLogoTests(unittest.TestCase):
+    """窄终端：36 列的 ubuntu 放不下，得自动换 18 列的小号。"""
+
+    def _run(self, argv, cols, logo="ubuntu"):
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ, HOME=home, USERPROFILE=home, COLUMNS=str(cols))
+            env.pop("APPDATA", None)
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--no-color", "--logo", logo] + argv,
+                capture_output=True, text=True, env=env, timeout=60)
+
+    def test_ubuntu_small_is_narrower(self):
+        big = nagisafetch.LOGOS["ubuntu"]
+        small = nagisafetch.LOGOS["ubuntu-small"]
+        self.assertLessEqual(max(len(l) for l in small), 20)
+        self.assertLess(max(len(l) for l in small), max(len(l) for l in big))
+
+    def test_narrow_terminal_picks_small(self):
+        out = self._run([], cols=32)
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertIn("sNss..ssNs", out.stdout, "32 列下没换成小号 logo")
+        self.assertNotIn(".-/+oossssoo+/-.", out.stdout, "32 列下不该硬画 36 列的原图")
+
+    def test_wide_terminal_keeps_full_logo(self):
+        out = self._run([], cols=110)
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertIn(".-/+oossssoo+/-.", out.stdout)
+
+    def test_explicit_small_name(self):
+        out = self._run([], cols=110, logo="ubuntu-small")
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertIn("sNss..ssNs", out.stdout)
+        self.assertNotIn(".-/+oossssoo+/-.", out.stdout)
 
 
 class LogoTableTest(unittest.TestCase):
