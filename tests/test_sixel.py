@@ -35,11 +35,78 @@ def _chunk(kind, payload):
     return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc)
 
 
-def _png(w=8, h=8):
-    raw = b"".join(b"\x00" + bytes([255, 64, 32, 255]) * w for _ in range(h))
+def _png(w=8, h=8, color=(255, 64, 32, 255)):
+    raw = b"".join(b"\x00" + bytes(color) * w for _ in range(h))
     ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr)
             + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b""))
+
+
+def _png_gradient(w=16, h=32):
+    """竖向渐变：每个 band 的颜色都不同，band 没推进时解码必然对不上。"""
+    rows = []
+    for y in range(h):
+        c = (30 + y * 7 % 200, 40, 200 - y * 5 % 180, 255)
+        rows.append(b"\x00" + bytes(c) * w)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr)
+            + _chunk(b"IDAT", zlib.compress(b"".join(rows))) + _chunk(b"IEND", b""))
+
+
+def _decode_sixel(seq, w, h):
+    """最小 sixel 解码器。只认 # ! $ - 和 0x3F..0x7E，够验证编码正确性。
+
+    终端实际就是这么读的：$ 回到本 band 左边界，- 推进到下一条 6 像素带。
+    """
+    grid = [[-1] * w for _ in range(h)]
+    body = seq[seq.index("q") + 1:-2]
+    x = y = cur = i = 0
+    while i < len(body):
+        c = body[i]
+        if c == "#":
+            j = i + 1
+            digits = ""
+            while j < len(body) and body[j].isdigit():
+                digits += body[j]
+                j += 1
+            cur = int(digits or 0)
+            while j < len(body) and body[j] == ";":   # 跳过颜色定义
+                j += 1
+                while j < len(body) and (body[j].isdigit() or body[j] == ";"):
+                    j += 1
+            i = j
+            continue
+        if c == "!":
+            j = i + 1
+            digits = ""
+            while j < len(body) and body[j].isdigit():
+                digits += body[j]
+                j += 1
+            bits = ord(body[j]) - 0x3F
+            for _ in range(int(digits or 1)):
+                for dy in range(6):
+                    if bits >> dy & 1 and y + dy < h and x < w:
+                        grid[y + dy][x] = cur
+                x += 1
+            i = j + 1
+            continue
+        if c == "$":
+            x = 0
+            i += 1
+            continue
+        if c == "-":
+            y += 6
+            x = 0
+            i += 1
+            continue
+        bits = ord(c) - 0x3F
+        if 0 <= bits < 64:
+            for dy in range(6):
+                if bits >> dy & 1 and y + dy < h and x < w:
+                    grid[y + dy][x] = cur
+            x += 1
+        i += 1
+    return grid
 
 
 class SixelDetectTest(unittest.TestCase):
@@ -143,29 +210,48 @@ class CellSizeTest(unittest.TestCase):
 
 
 class SixelEncodeTest(unittest.TestCase):
-    def test_dcs_header_and_terminator(self):
+    def _seq(self, data, **kw):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = pathlib.Path(tmp.name) / "logo.png"
-        path.write_bytes(_png(16, 16))
-        seq, rows, cols = nagisafetch.sixel_image_escape(str(path), width=20)
-        self.assertTrue(seq.startswith("\033P9;1;"), seq[:20])
+        path.write_bytes(data)
+        return nagisafetch.sixel_image_escape(str(path), **kw)
+
+    def test_dcs_header_and_terminator(self):
+        seq, rows, cols = self._seq(_png(16, 16), width=20)
+        self.assertTrue(seq.startswith("\033P9;1q"), seq[:20])
         self.assertTrue(seq.endswith("\033\\"))
         self.assertGreater(rows, 0)
         self.assertEqual(cols, 20)
 
-    def test_raster_attributes_match_pixel_size(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        path = pathlib.Path(tmp.name) / "logo.png"
-        path.write_bytes(_png(16, 16))
-        seq, _, _ = nagisafetch.sixel_image_escape(str(path), width=20, px_per_col=10)
-        head = seq.split("q", 1)[0]
-        # \033P9;1;<w>;<h>q —— 宽 20 列 × 10 像素
-        w = int(head.rsplit(";", 2)[1])
-        h = int(head.rsplit(";", 1)[1])
-        self.assertEqual(w, 200)
-        self.assertEqual(h, 200)   # 正方形图，按比例
+    def test_payload_has_no_bare_control_chars(self):
+        # DCS 里出现 CR/BS 这类裸控制符，终端会当正文执行，轻则错位重则整段吐成乱码
+        seq, _, _ = self._seq(_png_gradient(16, 32), width=20)
+        body = seq[seq.index("q") + 1:-2]
+        bad = {ord(c) for c in body if ord(c) < 0x20 or ord(c) == 0x7f}
+        self.assertEqual(bad, set(), f"payload 含控制字符: {sorted(bad)}")
+
+    def test_every_band_advances(self):
+        # 少了 "-" 所有 band 会叠在第一条 6 像素带子上，整张图只剩一条彩线
+        seq, _, _ = self._seq(_png_gradient(16, 32), width=20)
+        body = seq[seq.index("q") + 1:-2]
+        h = 200 * 32 // 16          # 20 列 × 10 像素 → 宽 200，等比高 400
+        self.assertEqual(body.count("-"), (h + 5) // 6)
+
+    def test_roundtrip_matches_quantized_pixels(self):
+        """解码回来必须和量化后的像素逐点一致——这是"图能不能看"的硬指标。"""
+        data = _png_gradient(16, 32)
+        seq, _, _ = self._seq(data, width=20, px_per_col=10)
+        w0, h0, raw = nagisafetch._png_decode(data)
+        pw, ph = 200, 400
+        px = nagisafetch._img_resize(w0, h0, raw, pw, ph)
+        palette, idx = nagisafetch._img_quantize(pw, ph, px)
+        got = _decode_sixel(seq, pw, ph)
+        diff = sum(1 for y in range(ph) for x in range(pw) if got[y][x] != idx[y][x])
+        self.assertEqual(diff, 0, f"{diff}/{pw * ph} 像素对不上")
+        # 每条 band 都该有内容，否则说明推进丢了
+        empty = [y for y in range(0, ph, 6) if all(v < 0 for v in got[y])]
+        self.assertEqual(empty, [])
 
 
 if __name__ == "__main__":

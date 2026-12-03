@@ -1300,11 +1300,13 @@ def _sixel_encode(w, h, idx, palette):
                 buf.append("!" + str(n) + s[i] if n >= 2 else s[i])
                 i = j
             parts.append("".join(buf))
-            # 回到本 band 起点：用 CR 而非一堆 BS。Windows Terminal 对 DCS 内的
-            # \x08 处理与 xterm 不一致（退过头会回绕到上一 band 末尾），导致多
-            # 颜色图层错位、图像崩坏；CR 明确置列 0，兼容性好。
-            parts.append("\r")
-        parts.append("$")  # 进到下一 band
+            # 同一 band 内换色：Sixel 的回车符是 "$"（不是 CR 0x0D，也不是 BS）。
+            # DCS 里的裸控制字符会被终端当成真正的控制符执行，轻则位置错乱，
+            # 重则整段数据被当成正文吐出来——WT 上就是"一堆乱码 + 图不显示"。
+            parts.append("$")
+        # 关键：一个 band 画完必须用 "-" 推进到下一 band（同时回到左边界）。
+        # 少了这个，所有 band 都会叠在第一条 6 像素高的带子上，图只剩一条彩线。
+        parts.append("-")
     return "".join(parts)
 
 def sixel_cell_px():
@@ -1343,9 +1345,10 @@ def sixel_image_escape(path, width=40, px_per_col=10, px_per_row=20):
     rows = _img_resize(w, h, rows, pw, ph)
     palette, idx = _img_quantize(pw, ph, rows)
     body = _sixel_encode(pw, ph, idx, palette)
-    # DCS: P0=9 表示 1:1 像素宽高比（0=默认 2:1，竖图会被拉长一倍而崩坏）；
-    #      P1=1 保持透明（像素0不动，避免透明背景被填黑）；P2/P3=像素宽高；ST=\033\\
-    seq = "\033P9;1;%d;%dq" % (pw, ph) + body + "\033\\"
+    # DCS 参数：P1=9 表示像素 1:1（缺省是 2:1，竖图会被拉成两倍高）；
+    # P2=1 保留背景处理为不透明；不再把宽高塞进 P3——P3 是"水平网格大小"，
+    # 塞像素尺寸只会让严格实现的终端算错位置。
+    seq = "\033P9;1q" + body + "\033\\"
     cell_h = max(1, int(px_per_row))
     return seq, max(1, (ph + cell_h - 1) // cell_h), width
 
