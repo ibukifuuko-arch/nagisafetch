@@ -52,7 +52,9 @@ class LogoAlignmentTest(unittest.TestCase):
     """宽终端并排布局：所有字段必须从同一列开始。"""
 
     def _columns(self, logo, cols=120):
-        env = dict(os.environ, COLUMNS=str(cols))
+        home = tempfile.mkdtemp(prefix="nf-align-")
+        env = dict(os.environ, COLUMNS=str(cols), HOME=home, USERPROFILE=home)
+        env.pop("APPDATA", None)
         out = subprocess.run(
             [sys.executable, str(SCRIPT), "--no-color", "--logo", logo,
              "--logo-position", "left"],
@@ -79,6 +81,15 @@ class LogoAlignmentTest(unittest.TestCase):
 
 class DetectLogoTest(unittest.TestCase):
     """detect_logo 必须按 ID 判断，不能被 ID_LIKE 抢走。"""
+
+    def setUp(self):
+        # 这一组测的是 os-release 解析，与宿主平台无关。Windows 上 IS_WIN
+        # 会让 detect_logo 直接返回 windows，把用例带偏。
+        self._is_win = nagisafetch.IS_WIN
+        nagisafetch.IS_WIN = False
+
+    def tearDown(self):
+        nagisafetch.IS_WIN = self._is_win
 
     def _detect(self, os_release):
         original = nagisafetch.read_file
@@ -112,16 +123,20 @@ class ExplicitLogoTest(unittest.TestCase):
     图片依然会盖住字符 logo，看起来就像参数没生效。
     """
 
-    def _run(self, argv):
+    def _run(self, argv, no_color=True):
         with tempfile.TemporaryDirectory() as home:
             cfg = pathlib.Path(home, ".config", "nagisafetch")
             cfg.mkdir(parents=True)
             (cfg / "default-args").write_text(
                 "--logo-image ~/.config/nagisafetch/nagisa.png --logo-image-width 22\n",
                 encoding="utf-8")
-            env = dict(os.environ, HOME=home, COLUMNS="100")
+            # APPDATA 也要清掉：Windows 上 %APPDATA%\nagisafetch\default-args
+            # 优先级高于 HOME，不清就会读到真机配置而不是这里造的假配置。
+            env = dict(os.environ, HOME=home, USERPROFILE=home, COLUMNS="100")
+            env.pop("APPDATA", None)
+            extra = ["--no-color"] if no_color else []
             return subprocess.run(
-                [sys.executable, str(SCRIPT), "--no-color"] + argv,
+                [sys.executable, str(SCRIPT)] + extra + argv,
                 capture_output=True, text=True, env=env, timeout=60)
 
     def test_explicit_logo_beats_default_image(self):
@@ -143,10 +158,19 @@ class ExplicitLogoTest(unittest.TestCase):
 
     def test_default_image_kept_when_logo_not_given(self):
         # 没显式给 --logo 时，配置里的图片 logo 仍要生效（这里文件不存在，
-        # 所以观察点是它会尝试读取并回退）
-        out = self._run([])
+        # 所以观察点是它会尝试读取并回退）。彩色模式才会走图片分支。
+        out = self._run([], no_color=False)
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         self.assertIn("logo-image", out.stderr)
+
+    def test_no_color_skips_image(self):
+        # --no-color 是给管道和日志用的。图片 logo 吐的是转义序列，ansi 半块
+        # 还带真彩色，重定向到文件就是乱码——这时候必须退回字符 logo。
+        out = self._run([])
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertNotIn("\x1b[38;2;", out.stdout, "无色输出里不该出现真彩色序列")
+        self.assertIn("no-color", out.stderr, "应该提示为什么没画图片")
+        self.assertIn("✦", out.stdout, "应该退回字符 logo")
 
 
 class LogoTableTest(unittest.TestCase):

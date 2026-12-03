@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import unittest
 from pathlib import Path
@@ -26,7 +27,11 @@ class LayoutMatrixTest(unittest.TestCase):
     """2 预设 × 3 主题 × 3 位置 × 3 种宽度 = 54 组。"""
 
     def _run(self, preset, theme, position, cols):
-        env = dict(os.environ, COLUMNS=str(cols))
+        # 用户配置会改变布局（图片 logo 占 22 列、--bars 加宽行），必须隔离，
+        # 否则同一份代码在不同机器上矩阵结果不同。
+        home = tempfile.mkdtemp(prefix="nf-matrix-")
+        env = dict(os.environ, COLUMNS=str(cols), HOME=home, USERPROFILE=home)
+        env.pop("APPDATA", None)
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--no-color", "-c", preset,
              "--theme", theme, "--logo-position", position],

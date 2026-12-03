@@ -415,8 +415,9 @@ if IS_WIN:
                     cur = line.rstrip(":").strip()
                     # "Wireless LAN adapter Wi-Fi" / "以太网适配器 以太网"：前缀是
                     # 「厂商词 + adapter/适配器」两段，只删前一段会让名字里留个
-                    # "adapter "/「适配器」。中文的「未知适配器」保留给 wf_vpn 识别。
-                    cur = re.sub(r"^(?:unknown|ethernet|wireless lan|无线局域网|以太网)\s*"
+                    # "adapter "/「适配器」。中文的「未知适配器 et_xxxx」（EasyTier
+                    # 这类虚拟网卡）同理，前缀一并吃掉，只留网卡名本身。
+                    cur = re.sub(r"^(?:unknown|ethernet|wireless lan|无线局域网|以太网|未知)\s*"
                                  r"(?:adapter\s+|适配器\s*)?", "", cur, flags=re.I).strip()
                     ipv4 = mask = ""
                     continue
@@ -655,14 +656,62 @@ if IS_WIN:
         pct = used / total * 100 if total else 0
         return f"{human_bytes(used)} / {human_bytes(total)} ({pct:.0f}%)", pct
 
-    def wf_disk():
+    def win_drives():
+        """固定/可移动盘的盘符，按字母序。
+
+        GetLogicalDrives 的掩码里也包含断开的网络盘和空光驱，必须再用
+        GetDriveTypeW 过滤：对它们调 disk_usage 会慢到几秒甚至抛异常。
+        """
         try:
-            u = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
-            total, used, free = u.total, u.used, u.free
-            pct = used / total * 100 if total else 0
-            return f"{human_bytes(used)} / {human_bytes(total)} ({pct:.0f}%)", pct
+            k32 = ctypes.windll.kernel32
+            k32.GetLogicalDrives.restype = ctypes.c_uint
+            k32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+            k32.GetDriveTypeW.restype = ctypes.c_uint
+            mask = k32.GetLogicalDrives()
         except Exception:
-            return None, None
+            return []
+        out = []
+        for i in range(26):
+            if not (mask >> i) & 1:
+                continue
+            letter = chr(65 + i)
+            try:
+                # 2=可移动 3=固定；网络盘(4)/光驱(5)/内存盘(6) 一律跳过
+                if k32.GetDriveTypeW(letter + ":\\") in (2, 3):
+                    out.append(letter)
+            except Exception:
+                continue
+        return out
+
+    def wf_disk():
+        """一个分区一行；默认只报系统盘和用户目录盘，-c all 时全列。
+
+        之前写死 SystemDrive，多盘机器的 D:/E: 完全看不见——1.0.7 给 Linux
+        修了多分区，Windows 这半边一直没跟上。
+        """
+        letters = win_drives()
+        if not letters:
+            letters = [(os.environ.get("SystemDrive") or "C:")[:1].upper()]
+        sysdrv = (os.environ.get("SystemDrive") or "C:")[:1].upper()
+        try:
+            homedrv = os.path.splitdrive(os.path.expanduser("~"))[0][:1].upper() or sysdrv
+        except Exception:
+            homedrv = sysdrv
+        keep = {sysdrv, homedrv}
+        rows = []
+        for letter in letters:
+            if not _DISK_SHOW_ALL and letter.upper() not in keep:
+                continue
+            try:
+                u = shutil.disk_usage(letter + ":\\")
+            except Exception:
+                continue
+            if not u.total:
+                continue
+            pct = u.used / u.total * 100
+            rows.append((f"Disk ({letter})",
+                         f"{human_bytes(u.used)} / {human_bytes(u.total)} ({pct:.0f}%)", pct))
+        return (rows or None), None
 
     def wf_up():
         try:
@@ -733,7 +782,7 @@ if IS_WIN:
         ips = [f"{iface}: {cidr}" for iface, cidr in win_ifaces()
                if (any(k in iface.lower() for k in kws) or
                    iface.lower().startswith("et_") or           # EasyTier 网卡 et_xxxx
-                   ("未知适配器" in iface and cidr.startswith("10.144.")))]
+                   cidr.startswith("10.144."))]                 # EasyTier 默认网段兜底
         return (", ".join(ips) if ips else None), None
 
     def wf_wifi():
@@ -2480,7 +2529,8 @@ def main():
                     help="图片 logo 字符宽度，默认 40（高度按比例推算）")
     ap.add_argument("--logo-position", choices=("auto", "left", "top"), default="auto",
                     help="auto 按终端宽度自适应（窄屏 logo 挪到顶部），left/top 强制")
-    ap.add_argument("--no-color", action="store_true", help="禁用 ANSI 颜色（管道、日志里用）")
+    ap.add_argument("--no-color", action="store_true",
+                    help="禁用 ANSI 颜色与图片 logo（管道、日志里用）")
     ap.add_argument("--style", choices=("grouped", "classic"), default=None,
                     help="排版风格；默认跟随预设")
     ap.add_argument("--bars", choices=("on", "off"), default="off",
@@ -2565,6 +2615,12 @@ def main():
     # 必须先确认终端/编码成功——否则收到不支持的转义序列时，配套的清屏+右移
     # 照做，结果是图没画出来、ASCII logo 也被跳过，等于整个 logo 都没了。
     args._img_seq = args._img_rows = args._img_cols = None
+    if args.no_color and args.logo_image:
+        # --no-color 是给管道和日志准备的，图片 logo 三种协议吐的都是转义序列
+        # （ansi 半块还带真彩色），重定向到文件就是满屏乱码。干脆退回字符 logo，
+        # 并说明一句，免得用户以为 --logo-image 配置没生效。
+        print("logo-image: --no-color 下不渲染图片，改用字符 logo", file=sys.stderr)
+        args.logo_image = None
     if args.logo_image:
         want = args.logo_protocol
         if want == "auto":

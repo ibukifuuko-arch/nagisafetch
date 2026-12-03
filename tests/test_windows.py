@@ -105,10 +105,18 @@ class AdapterParseTests(unittest.TestCase):
         got = dict(nagisafetch.win_adapters())
         self.assertEqual(got.get("WLAN"), "192.168.1.100/24")
 
-    def test_unknown_adapter_kept_for_vpn_detection(self):
+    def test_unknown_adapter_prefix_stripped_but_vpn_kept(self):
+        # 「未知适配器 EasyTier」是中文 ipconfig 对无描述虚拟网卡的叫法。
+        # 前缀要剥掉（显示干净），剥完仍要能被 wf_vpn 认出来。
         nagisafetch.subprocess.run = fake_stdout(ZH_IPCONFIG.encode("gbk"))
         names = [n for n, _ in nagisafetch.win_adapters()]
-        self.assertIn("未知适配器 EasyTier", names)
+        self.assertIn("EasyTier", names)
+        self.assertNotIn("未知适配器 EasyTier", names)
+        nagisafetch._ifaces_cache = None
+        nagisafetch.subprocess.run = fake_stdout(ZH_IPCONFIG.encode("gbk"))
+        val, _ = nagisafetch.wf_vpn()
+        self.assertIn("10.144.3.7", val or "")
+        nagisafetch._ifaces_cache = None
 
     def test_vpn_picks_tap_and_easytier(self):
         nagisafetch.subprocess.run = fake_stdout(ZH_IPCONFIG.encode("gbk"))
@@ -257,6 +265,56 @@ class ShellTests(unittest.TestCase):
         os.environ["WT_SESSION"] = "1f8e2c44-0000-0000-0000-000000000000"
         os.environ["PSModulePath"] = r"C:\Windows\system32\WindowsPowerShell\v1.0\Modules"
         self.assertEqual(nagisafetch.wf_shell()[0], "Windows PowerShell")
+
+
+@unittest.skipUnless(IS_WIN, "Windows 专属解析层")
+class DiskTest(unittest.TestCase):
+    """多盘符：写死 SystemDrive 会让 D:/E: 整块消失。"""
+
+    def setUp(self):
+        self._orig = (nagisafetch.win_drives, nagisafetch.shutil.disk_usage,
+                      nagisafetch._DISK_SHOW_ALL, os.environ.get("SystemDrive"))
+        os.environ["SystemDrive"] = "C:"
+        nagisafetch.win_drives = lambda: ["C", "D", "E"]
+
+        class Usage:
+            def __init__(self, total_gib, used_gib):
+                self.total = int(total_gib * 2**30)
+                self.used = int(used_gib * 2**30)
+                self.free = self.total - self.used
+
+        sizes = {"C": Usage(100, 80), "D": Usage(500, 250)}
+
+        def fake_usage(path):
+            letter = path[0]
+            if letter not in sizes:      # E: 模拟未就绪的盘
+                raise OSError("device not ready")
+            return sizes[letter]
+
+        nagisafetch.shutil.disk_usage = fake_usage
+
+    def tearDown(self):
+        drives, usage, show_all, sd = self._orig
+        nagisafetch.win_drives = drives
+        nagisafetch.shutil.disk_usage = usage
+        nagisafetch._DISK_SHOW_ALL = show_all
+        if sd is None:
+            os.environ.pop("SystemDrive", None)
+        else:
+            os.environ["SystemDrive"] = sd
+
+    def test_default_shows_only_system_drive(self):
+        nagisafetch._DISK_SHOW_ALL = False
+        rows, _ = nagisafetch.wf_disk()
+        self.assertEqual([r[0] for r in rows], ["Disk (C)"])
+
+    def test_all_lists_every_readable_drive(self):
+        nagisafetch._DISK_SHOW_ALL = True
+        rows, _ = nagisafetch.wf_disk()
+        # E: 读不到，跳过但不拖垮整块字段
+        self.assertEqual([r[0] for r in rows], ["Disk (C)", "Disk (D)"])
+        self.assertIn("80%", rows[0][1])
+        self.assertIn("50%", rows[1][1])
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -64,7 +65,11 @@ class BarsCliTest(unittest.TestCase):
     """走真实命令行，确认值没被条替换掉。"""
 
     def _run(self, *args):
-        env = dict(os.environ, COLUMNS="110")
+        # 必须先隔离用户配置：Windows 上 %APPDATA%\nagisafetch\default-args
+        # 里若写着 --bars on，test_default_has_no_bar 会在有配置的机器上假红。
+        home = tempfile.mkdtemp(prefix="nf-bars-")
+        env = dict(os.environ, COLUMNS="110", HOME=home, USERPROFILE=home)
+        env.pop("APPDATA", None)
         out = subprocess.run([sys.executable, str(SCRIPT), "--no-color", "-c", "default", *args],
                              capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
