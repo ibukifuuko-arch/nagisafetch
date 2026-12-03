@@ -10,7 +10,7 @@ url="https://github.com/ibukifuuko-arch/nagisafetch"
 license=('MIT')
 depends=('python')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/ibukifuuko-arch/nagisafetch/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('bc7ce470f3ba1394ad588548fcb2b12f4d0483977b60e95a5b14d028c00888b1')
+sha256sums=('a9820bd1706eddd28eba914205e509f09ac9313866059430b723cd5ec70f77ef')
 
 package() {
     cd "$srcdir/nagisafetch-$pkgver"
