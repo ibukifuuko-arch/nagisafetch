@@ -102,8 +102,11 @@ class Palette:
     def sep(self, text=": "):
         return self.dim + text + self.reset
 
-    def bar(self, pct, width=10):
-        """彩色进度条：低绿、中黄、高红。"""
+    def bar(self, pct, width=10, with_pct=True):
+        """彩色进度条：低绿、中黄、高红。
+
+        with_pct=False 时只给条本身——叠加在字段值后面时用，避免百分比出现两次。
+        """
         filled = int(round(pct / 100 * width))
         filled = max(0, min(width, filled))
         if pct < 50:
@@ -114,7 +117,8 @@ class Palette:
             r, g, b = 240, 113, 113
         done = self.rgb(r, g, b, "█" * filled)
         rest = self.dim + "░" * (width - filled) + self.reset
-        return f"{done}{rest} {pct:.0f}%"
+        body = f"{done}{rest}"
+        return f"{body} {pct:.0f}%" if with_pct else body
 
 # --------------------------------------------------------------------------
 # 通用工具
@@ -2263,7 +2267,11 @@ def render(cfg, args, pal):
                 text_lines.append(pal.group_key(cur, "✦ ") + pal.group_key(cur, cur))
             else:
                 label_str = pal.group_key(cur, label) + pal.sep()
-                rendered = pal.bar(pct) if (args.bars and pct is not None) else pal.val(val)
+                if args.bars and pct is not None:
+                    # 值后面追加条，百分比已经在值里，条不再重复报一次
+                    rendered = f"{pal.val(val)} {pal.bar(pct, with_pct=False)}"
+                else:
+                    rendered = pal.val(val)
                 text_lines.append(indent + label_str + rendered)
 
         try:
@@ -2346,7 +2354,10 @@ def render(cfg, args, pal):
             text_rows.append(f"{pal.group_key(gname, '✦')} {pal.group_key(gname, gname)}")
         else:
             label_str = pal.group_key(current_group, label) + pal.sep()
-            rendered = pal.bar(pct) if (args.bars and pct is not None) else pal.val(val)
+            if args.bars and pct is not None:
+                rendered = f"{pal.val(val)} {pal.bar(pct, with_pct=False)}"
+            else:
+                rendered = pal.val(val)
             text_rows.append(indent + label_str + rendered)
     text_w = max((visible_len(t) for t in text_rows), default=20)
 
@@ -2622,7 +2633,12 @@ def main():
         pal.logo_line = lambda s, c=None: s
         pal.sep = lambda s=": ": s
         pal.bold = pal.dim = pal.reset = ""
-        pal.bar = lambda pct, width=10: f"{pct:.0f}%"
+        def _plain_bar(pct, width=10, with_pct=True):
+            # 无色模式也要画出条，只去掉颜色；之前这里直接退化成百分比，条整块没了
+            filled = max(0, min(width, int(round(pct / 100 * width))))
+            body = "█" * filled + "░" * (width - filled)
+            return f"{body} {pct:.0f}%" if with_pct else body
+        pal.bar = _plain_bar
 
     global pal_reset_cache
     pal_reset_cache = pal.reset

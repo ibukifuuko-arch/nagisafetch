@@ -118,7 +118,7 @@ nagisafetch -c all               # 全部字段（检测不到的自动跳过）
 nagisafetch -c minimal           # 精简
 nagisafetch -c sora --theme sora # 四色分组布局
 nagisafetch --theme rose         # 换主题色
-nagisafetch --bars on            # 内存/磁盘/CPU 显示进度条
+nagisafetch --bars on            # 内存/磁盘/CPU 在值后面追加进度条
 nagisafetch --field cpu mem gpu  # 只显示指定字段
 nagisafetch --logo off           # 不要 logo
 nagisafetch --list-fields        # 列出所有可用字段
@@ -196,6 +196,8 @@ nagisafetch --logo-protocol ansi --logo-image ~/wallpaper.png --logo-image-width
 - 默认参数文件除了 `~\.config\nagisafetch\default-args`，也认 `%APPDATA%\nagisafetch\default-args`。
 
 ## 更新
+
+1.0.9 修了两个算错的地方。`Disk` 的占用率一直偏高：之前拿 `f_bavail`（去掉 root 保留块之后的可用空间）当剩余，又拿总容量当分母，ext4 默认 5% 的保留块被算进已用，`/home` 报 95% 而 `df` 是 84%。现在改用 `used / (used + avail)`，和 `df` 同一个口径；每个挂载点单独兜底，一个分区 `statvfs` 失败不会再让整个 `Disk` 字段消失。`--bars on` 之前会把字段值整个换成百分比，`1.1 GiB / 3.7 GiB (31%)` 只剩 `31%`；无色模式下更彻底，条被换成一个纯百分比字符串，一个块字符都画不出来。现在值和条一起显示，无色也照样用 `█` `░` 画。
 
 1.0.8 补了一份版权声明文件。ASCII 字符画来自 fastfetch，MIT 要求分发时把版权行和许可全文一起附上，之前只在 README 里提了一句，现在单列 NOTICE，LICENSE 末尾也指向它。README 的 License 段补了归属，并写明本项目与各发行版官方、Key / VisualArts 都没有关联。代码只动了注释措辞，行为没有变化。
 
