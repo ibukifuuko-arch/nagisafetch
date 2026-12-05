@@ -52,14 +52,14 @@ class LogoAlignmentTest(unittest.TestCase):
     """宽终端并排布局：所有字段必须从同一列开始。"""
 
     def _columns(self, logo, cols=120):
-        home = tempfile.mkdtemp(prefix="nf-align-")
-        env = dict(os.environ, COLUMNS=str(cols), HOME=home, USERPROFILE=home)
-        env.pop("APPDATA", None)
-        out = subprocess.run(
-            [sys.executable, str(SCRIPT), "--no-color", "--logo", logo,
-             "--logo-position", "left"],
-            capture_output=True, text=True, env=env, timeout=60,
-        )
+        with tempfile.TemporaryDirectory(prefix="nf-align-") as home:
+            env = dict(os.environ, COLUMNS=str(cols), HOME=home, USERPROFILE=home)
+            env.pop("APPDATA", None)
+            out = subprocess.run(
+                [sys.executable, str(SCRIPT), "--no-color", "--logo", logo,
+                 "--logo-position", "left"],
+                capture_output=True, text=True, env=env, timeout=60,
+            )
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         starts = []
         for line in out.stdout.splitlines():

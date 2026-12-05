@@ -29,14 +29,15 @@ class LayoutMatrixTest(unittest.TestCase):
     def _run(self, preset, theme, position, cols):
         # 用户配置会改变布局（图片 logo 占 22 列、--bars 加宽行），必须隔离，
         # 否则同一份代码在不同机器上矩阵结果不同。
-        home = tempfile.mkdtemp(prefix="nf-matrix-")
-        env = dict(os.environ, COLUMNS=str(cols), HOME=home, USERPROFILE=home)
-        env.pop("APPDATA", None)
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), "--no-color", "-c", preset,
-             "--theme", theme, "--logo-position", position],
-            capture_output=True, text=True, env=env, timeout=60,
-        )
+        # 用 TemporaryDirectory：mkdtemp 不删，54 个子目录跑一次就全留在 /tmp 里
+        with tempfile.TemporaryDirectory(prefix="nf-matrix-") as home:
+            env = dict(os.environ, COLUMNS=str(cols), HOME=home, USERPROFILE=home)
+            env.pop("APPDATA", None)
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--no-color", "-c", preset,
+                 "--theme", theme, "--logo-position", position],
+                capture_output=True, text=True, env=env, timeout=60,
+            )
 
     def test_no_overflow(self):
         for preset in ("minimal", "default"):

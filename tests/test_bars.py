@@ -67,11 +67,11 @@ class BarsCliTest(unittest.TestCase):
     def _run(self, *args):
         # 必须先隔离用户配置：Windows 上 %APPDATA%\nagisafetch\default-args
         # 里若写着 --bars on，test_default_has_no_bar 会在有配置的机器上假红。
-        home = tempfile.mkdtemp(prefix="nf-bars-")
-        env = dict(os.environ, COLUMNS="110", HOME=home, USERPROFILE=home)
-        env.pop("APPDATA", None)
-        out = subprocess.run([sys.executable, str(SCRIPT), "--no-color", "-c", "default", *args],
-                             capture_output=True, text=True, timeout=60, env=env)
+        with tempfile.TemporaryDirectory(prefix="nf-bars-") as home:
+            env = dict(os.environ, COLUMNS="110", HOME=home, USERPROFILE=home)
+            env.pop("APPDATA", None)
+            out = subprocess.run([sys.executable, str(SCRIPT), "--no-color", "-c", "default", *args],
+                                 capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         return out.stdout.splitlines()
 
