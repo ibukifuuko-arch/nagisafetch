@@ -211,11 +211,16 @@ class ImageLimitTests(unittest.TestCase):
         raw = b"".join(b"\x00" + bytes(4 * 1200) for _ in range(1200))
         self.big.write_bytes(png(1200, 1200, 8, 6, raw))
 
-    def _run(self, proto):
+    def _run(self, proto, **extra):
         # 隔离用户配置，理由同 test_sixel.AutoProtocolTest
         env = dict(os.environ, HOME=str(self.big.parent), USERPROFILE=str(self.big.parent),
                    COLUMNS="120")
         env.pop("APPDATA", None)
+        # 终端标识也摘掉：在 kitty 里跑时宿主的 KITTY_WINDOW_ID 会漏进子进程，
+        # kitty 那条只是碰巧能过，CI 上没有这个变量就挂
+        for key in ("KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "TERM_PROGRAM", "TERM"):
+            env.pop(key, None)
+        env.update(extra)
         out = subprocess.run(
             [sys.executable, str(SCRIPT), "--logo-protocol", proto,
              "--logo-image", str(self.big)],
@@ -232,7 +237,7 @@ class ImageLimitTests(unittest.TestCase):
         self.assertNotIn("\033P", out.stdout, "超限的图不该硬画")
 
     def test_kitty_has_no_pixel_limit(self):
-        out = self._run("kitty")
+        out = self._run("kitty", KITTY_WINDOW_ID="1")
         self.assertNotIn("logo-image", out.stderr)
         self.assertIn("\033_G", out.stdout)
 
