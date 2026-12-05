@@ -9,8 +9,8 @@ that apply to it.
 1. fastfetch
 -----------
 
-本项目的 ASCII 字符画 logo（arch / debian / ubuntu / linux / windows / android）
-取自 fastfetch，预设（-c PRESET）的机制与 kitty-direct 图片的传参方式也参照了
+本项目的 ASCII 字符画 logo（arch / debian / ubuntu / linux / android）取自
+fastfetch，预设（-c PRESET）的机制与 kitty-direct 图片的传参方式也参照了
 fastfetch 的实现。
 
   https://github.com/fastfetch-cli/fastfetch
@@ -41,7 +41,39 @@ fastfetch 以 MIT 许可发布，全文如下：
   SOFTWARE.
 
 
-2. 配色方案
+2. neofetch
+----------
+
+Windows 的四色字符画，以及 arch、android 两幅，和 neofetch 里的逐行相同：
+
+  https://github.com/dylanaraps/neofetch
+
+neofetch 以 MIT 许可发布，全文如下：
+
+  The MIT License (MIT)
+
+  Copyright (c) 2015-2021 Dylan Araps
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+3. 配色方案
 ----------
 
 主题名 nord / dracula / gruvbox / kanagawa / rose 指社区广泛使用的配色方案，
@@ -52,7 +84,7 @@ sora 预设的四组配色布局参照了 s0raLin/fastfetch-config：
   https://github.com/s0raLin/fastfetch-config
 
 
-3. 名称与商标
+4. 名称与商标
 ------------
 
 发行版名称与标志（Arch、Ubuntu、Debian、Windows、Android 等）归各自所有者，

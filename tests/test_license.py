@@ -30,14 +30,33 @@ class ThirdPartyNoticeTest(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
 
-    def test_license_points_to_notice(self):
+    def test_notice_holds_neofetch_copyright(self):
+        # Windows 四色、arch、android 三幅和 neofetch 逐行相同，它的版权行同样少不得
+        text = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        section = text[text.index("2. neofetch"):text.index("3. 配色方案")]
+        for needle in ("Copyright (c) 2015-2021 Dylan Araps",
+                       "Permission is hereby granted, free of charge",
+                       'THE SOFTWARE IS PROVIDED "AS IS"'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, section)
+
+    def test_license_is_plain_mit(self):
+        # LICENSE 只留许可全文，指向 NOTICE 的话放 README，NOTICE 随包一起装。
+        # GitHub 的许可证识别对多出来的段落很挑，带附加说明的时候仓库页显示的是 Other。
         text = (ROOT / "LICENSE").read_text(encoding="utf-8")
-        self.assertIn("NOTICE", text)
+        self.assertTrue(text.rstrip().endswith("SOFTWARE."))
+        self.assertNotIn("NOTICE", text)
+
+    def test_pkgbuild_installs_notice(self):
+        # fastfetch、neofetch 的声明都在 NOTICE 里，不装进包等于分发时没带
+        text = (ROOT / "PKGBUILD").read_text(encoding="utf-8")
+        self.assertIn("install -Dm644 NOTICE ", text)
 
     def test_readme_license_section_credits_fastfetch(self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         tail = text[text.rindex("## License"):]
         self.assertIn("fastfetch", tail)
+        self.assertIn("neofetch", tail)
         self.assertIn("NOTICE", tail)
         # 非官方声明：不能被清理掉
         self.assertIn("无关联", tail)

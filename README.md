@@ -225,6 +225,6 @@ NAGISAFETCH_NO_SIXEL=1 nagisafetch                                # 关掉自动
 
 MIT，全文见 [LICENSE](LICENSE)。
 
-本项目包含来自 [fastfetch](https://github.com/fastfetch-cli/fastfetch) 的 ASCII 字符画，fastfetch 的 MIT 许可与版权声明见 [NOTICE](NOTICE)。
+本项目包含来自 [fastfetch](https://github.com/fastfetch-cli/fastfetch) 和 [neofetch](https://github.com/dylanaraps/neofetch) 的 ASCII 字符画，两者的 MIT 许可与版权声明见 [NOTICE](NOTICE)。
 
 发行版名称与标志归各自所有者，本项目仅在显示当前系统的场景下描述性使用；Clannad 及其角色、台词归 Key / VisualArts 所有。本项目与上述任何一方均无关联。
