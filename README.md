@@ -8,29 +8,31 @@
 
 查系统信息的小工具。纯 Python 标准库写的，一个依赖都不用装。Linux / Termux / Windows 三端共用同一份脚本，Windows 下自动切到原生适配层。
 
-布局这套是从 [fastfetch](https://github.com/fastfetch-cli/fastfetch) 那儿学来的，`-c PRESET` 选预设，检测不到的字段直接跳过，不写死某个发行版或桌面环境。31 个字段、9 套主题、9 个 ASCII logo，也能贴一张 PNG 当 logo（kitty / sixel 两种图片协议）。
+布局这套是从 [fastfetch](https://github.com/fastfetch-cli/fastfetch) 那儿学来的，`-c PRESET` 选预设，检测不到的字段直接跳过，不写死某个发行版或桌面环境。31 个字段、9 套主题、10 个 ASCII logo，也能贴一张 PNG 当 logo（kitty / sixel 两种图片协议）。
+
+`nagisafetch -c sora`，去了颜色：
 
 ```
 ✦ hardware
-  CPU:        Intel(R) Core(TM) i3 CPU M 380 @ 2.53GHz (2c/4t)
-  CPU Usage:  16%
-  GPU:        AMD/ATI Park [Mobility Radeon HD 5430]
-  Memory:     2.6 GiB / 3.7 GiB (70%)
-  Disk (/):   19.1 GiB / 31.2 GiB (61%)
+  CPU: Intel(R) Core(TM) i3 CPU M 380 @ 2.53GHz (2c/4t)
+  CPU Usage: 16%
+  GPU: AMD/ATI Park [Mobility Radeon HD 5430]
+  Memory: 2.6 GiB / 3.7 GiB (70%)
+  Disk (/): 19.1 GiB / 31.2 GiB (61%)
   Temperature: acpitz: 58°C
 ✦ software
-  OS:         Arch Linux (x86_64)
-  Kernel:     6.18.63-3-lts
-  Packages:   1152 (pacman)
-  Shell:      fish
+  OS: Arch Linux (x86_64)
+  Kernel: 6.18.63-3-lts
+  Packages: 1152 (pacman)
+  Shell: fish
 ✦ desktop
-  WM:         niri
-  Terminal:   kitty
+  WM: niri
+  Terminal: kitty
   Resolution: 1366x768
 ✦ time
-  Uptime:     2h 34m
+  Uptime: 2h 34m
   Load Average: 0.12 0.28 0.59
-  Processes:  244
+  Processes: 244
 ```
 
 ## 它能干什么
@@ -127,6 +129,8 @@ nagisafetch --logo ubuntu-small  # 窄终端用的小号 logo
 ```
 
 完整参数看 `nagisafetch --help`。
+
+哪个字段该出来却没出来，加 `NAGISAFETCH_DEBUG=1` 跑一次，字段函数抛的异常会打到 stderr。
 
 ### 图片 logo（kitty / sixel）
 

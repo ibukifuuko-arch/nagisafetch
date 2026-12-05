@@ -207,6 +207,13 @@ class SmallLogoTests(unittest.TestCase):
         self.assertIn("sNss..ssNs", out.stdout)
         self.assertNotIn(".-/+oossssoo+/-.", out.stdout)
 
+    def test_windows_falls_back_to_small(self):
+        # 四色版 36 列，30 列的终端放不下，得换 20 列的方块版
+        out = self._run([], cols=30, logo="windows")
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertIn("██████    ██████", out.stdout)
+        self.assertNotIn(",.=:!!t3Z3z.,", out.stdout)
+
 
 class DefaultArgsBomTest(unittest.TestCase):
     """default-args 带 BOM 也要能读。

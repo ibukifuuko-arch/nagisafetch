@@ -42,6 +42,7 @@ import subprocess
 import struct
 import sys
 import time
+import traceback
 import unicodedata
 import zlib
 from collections import Counter
@@ -51,6 +52,10 @@ from pathlib import Path
 # 平台标志
 # --------------------------------------------------------------------------
 IS_WIN = platform.system() == "Windows"
+
+# NAGISAFETCH_DEBUG=1：字段函数抛的异常打到 stderr。平时一律吞掉、跳过该字段，
+# 和「检测不到」长得一模一样，排查时无从下手。
+DEBUG = bool(os.environ.get("NAGISAFETCH_DEBUG"))
 
 # --------------------------------------------------------------------------
 # ANSI 颜色工具
@@ -992,8 +997,9 @@ LOGOS = {
         '  `Y$$b',
         '   `Y$$.',
     ],
-    # Windows 11 四格窗口（等宽字符画，配 Nerd Font 效果更好）
-    "windows": [
+    # 窄终端用：20 列的四格窗口。--logo windows 是后面那幅 36 列的四色版，
+    # 放不下时自动换到这幅
+    "windows-small": [
         r"  ████████████████  ",
         r"  ████████████████  ",
         r"  ████████████████  ",
@@ -1058,6 +1064,11 @@ WINDOWS_LOGO_RGB = {
     "b": (55, 148, 232),    # 蓝
     "y": (247, 191, 61),    # 黄
 }
+
+# 四色版并进 LOGOS，--list-logos、--help 和窄屏回退才认它；颜色层单独放，
+# LOGOS 里各幅的形状保持一致
+LOGOS["windows"] = [text for text, _ in WINDOWS_COLOR_LOGO]
+LOGO_COLORS = {"windows": [crow for _, crow in WINDOWS_COLOR_LOGO]}
 
 # --------------------------------------------------------------------------
 # Sixel 图片协议：纯标准库 PNG 解码 + Sixel 编码。
@@ -1702,30 +1713,41 @@ def f_gpu():
             names.append(n)
     return (" + ".join(names) if names else None), None
 
+# (total, idle, 取样时刻)。build_lines 开头先取一次，轮到 CPU Usage 时再取一次，
+# 中间跑其他字段的时间就是采样间隔，不用再干等。
+_cpu_sample = None
+
+
+def _cpu_stat():
+    """/proc/stat 第一行的 (total, idle)，读不到返回 None。"""
+    stat = read_file("/proc/stat")
+    first = stat.splitlines()[0] if stat else ""
+    m = re.match(r"^cpu\s+(.+)", first)
+    if not m:
+        return None
+    vals = [int(x) for x in m.group(1).split()[:8]]
+    if len(vals) < 4:
+        return None
+    return sum(vals), vals[3] + (vals[4] if len(vals) > 4 else 0)
+
+
 def f_cpu_usage():
-    """CPU 实时占用率：读 /proc/stat 两次取 0.3s 差。
+    """CPU 实时占用率：/proc/stat 前后两次读数的差。
+
+    第一次在 build_lines 开头取，这里只补第二次。两次隔得太近时（--field cpu_usage）
+    凑够 0.1s 再读，不然差值只有一两个 jiffy，百分比不是 0 就是 100。
     Android/Termux 上 /proc/stat 常被拒，返回 None 让该字段自动跳过。"""
-    def _snap():
-        stat = read_file("/proc/stat")
-        lines = stat.splitlines()
-        first = lines[0] if lines else ""
-        m = re.match(r"^cpu\s+(.+)", first)
-        if not m:
-            return None
-        vals = [int(x) for x in m.group(1).split()[:8]]
-        if len(vals) < 4:
-            return None
-        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
-        return sum(vals), idle
     try:
-        a = _snap()
-        if not a:
+        if not _cpu_sample:
             return None, None
-        time.sleep(0.3)
-        b = _snap()
-        if not b:
+        total, idle, taken = _cpu_sample
+        rest = 0.1 - (time.monotonic() - taken)
+        if rest > 0:
+            time.sleep(rest)
+        stat = _cpu_stat()
+        if not stat:
             return None, None
-        dt, di = b[0] - a[0], b[1] - a[1]
+        dt, di = stat[0] - total, stat[1] - idle
         if dt <= 0:
             return None, None
         pct = max(0.0, min(100.0, (1 - di / dt) * 100))
@@ -1890,9 +1912,9 @@ def f_rice():
             pass
         return "NyxNiri", None
 
-    # 3) 兜底：当前 WM 名
-    wm, _ = f_wm()
-    return wm, None
+    # 3) 没有 rice 就不出这一行。以前拿 WM 名兜底，普通用户会看到 WM 和 rice
+    #    两行一模一样。
+    return None, None
 
 # ---- 以下字段默认不显示，只在 -c all 或 --field 显式指定时出现 ----------------
 
@@ -2357,6 +2379,13 @@ def build_lines(cfg, args, pal):
     fields = cfg.get("fields")
     rows = []
 
+    global _cpu_sample
+    # CPU 占用率要两次读数：第一次尽量早取，第二次等轮到它时再读
+    _cpu_sample = None
+    stat = _cpu_stat()
+    if stat:
+        _cpu_sample = stat + (time.monotonic(),)
+
     if args.style == "classic":
         order = fields or [k for g in groups.values() for k in g]
         for key in order:
@@ -2368,6 +2397,8 @@ def build_lines(cfg, args, pal):
             try:
                 val, pct = fn()
             except Exception:
+                if DEBUG:
+                    traceback.print_exc()
                 continue
             if val is None:
                 continue
@@ -2388,6 +2419,8 @@ def build_lines(cfg, args, pal):
                 try:
                     val, pct = fn()
                 except Exception:
+                    if DEBUG:
+                        traceback.print_exc()
                     continue
                 if val is None:
                     continue
@@ -2458,9 +2491,11 @@ def render(cfg, args, pal):
             out += f"\033[{text_col + 1}G" + tt.rstrip()
         return out
 
-    # Windows logo 用四色字符层（字符+颜色成对），其余 logo 用单色字符层
-    is_color_logo = (args.logo == "windows")
-    logo_src = WINDOWS_COLOR_LOGO if is_color_logo else [(l, None) for l in LOGOS.get(args.logo, [])] if args.logo != "off" else []
+    # 四色 logo 是（字符行, 颜色层）成对的，其余 logo 没有颜色层
+    logo_src = ([(l, None) for l in LOGOS.get(args.logo, [])]
+                if args.logo != "off" else [])
+    if args.logo in LOGO_COLORS:
+        logo_src = list(zip(LOGOS[args.logo], LOGO_COLORS[args.logo]))
     logo = [pair[0] for pair in logo_src]
     logo_w = max((len(l) for l in logo), default=0)
 
@@ -2516,8 +2551,7 @@ def render(cfg, args, pal):
     if position == "top" and logo:
         # 顶部布局：logo 独占上方，文字用整行宽度（省略号更少）
         for _i, _l in enumerate(logo):
-            _crow = logo_src[_i][1] if is_color_logo else None
-            out_lines.append(pal.logo_line(_l.rstrip(), _crow))
+            out_lines.append(pal.logo_line(_l.rstrip(), logo_src[_i][1]))
         if title_lines:
             out_lines.append("")
             out_lines.extend((indent + t) if args.no_trim else trim_visible(indent + t, cols)
@@ -2538,8 +2572,7 @@ def render(cfg, args, pal):
         nlines = max(len(text_rows), len(logo))
         for i in range(nlines):
             if i < len(logo):
-                _crow = logo_src[i][1] if is_color_logo else None
-                logo_part = pal.logo_line(logo[i].rstrip().ljust(logo_w), _crow)
+                logo_part = pal.logo_line(logo[i].rstrip().ljust(logo_w), logo_src[i][1])
             else:
                 logo_part = " " * logo_w
             text = text_rows[i] if i < len(text_rows) else ""
@@ -2562,13 +2595,22 @@ def load_config(path):
     cfg = dict(groups=DEFAULT_GROUPS)
     if path:
         p = Path(os.path.expanduser(path))
-        if p.exists():
-            try:
-                cfg.update(json.loads(p.read_text(encoding="utf-8")))
-            except Exception as e:
-                print(f"config error: {e}", file=sys.stderr)
-        else:
-            print(f"config not found: {path}", file=sys.stderr)
+        # 路径敲错、JSON 写坏都直接退出。以前只警告一声就按 default 渲染，
+        # 输出看着正常，配置却一点没生效。
+        if not p.exists():
+            sys.exit(f"config not found: {path}")
+        try:
+            cfg.update(json.loads(p.read_text(encoding="utf-8")))
+        except Exception as e:
+            sys.exit(f"config error: {e}")
+        if "fields" in cfg and "style" not in cfg:
+            # fields 只在 classic 风格下生效，grouped 只认 groups
+            cfg["style"] = "classic"
+        bad = [k for k in cfg.get("fields", []) if k not in FIELDS]
+        if bad:
+            # 和 --field 一样只警告不退出。写错的字段名以前直接跳过，输出里少一行
+            # 也没人知道为什么（kernel / kern 就很容易拼错）
+            print(f"unknown field(s) in config: {', '.join(bad)}", file=sys.stderr)
     return cfg
 
 def main():
