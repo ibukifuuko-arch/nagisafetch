@@ -30,7 +30,8 @@ function Test-Py($exe, [string[]]$pre) {
 Write-Host "==> nagisafetch Windows 安装（CNB 源）"
 
 # 0) 下载脚本（按字节写文件，避免 UTF-8 被转成系统编码）
-$tmpScript = Join-Path $env:TEMP "nagisafetch-downloaded.py"
+#    文件名带随机串。写死名字的话，多用户机器上别的用户可以抢先往 %TEMP% 放一个同名文件
+$tmpScript = Join-Path $env:TEMP ("nagisafetch-" + [IO.Path]::GetRandomFileName())
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $wc = New-Object System.Net.WebClient
@@ -81,6 +82,7 @@ if ($bits -eq "32") {
 # 2) 建目录、拷贝脚本
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force $tmpScript $ScriptPath
+Remove-Item $tmpScript -Force
 Write-Host "    脚本: $ScriptPath"
 
 # 3) 写 .cmd 包装
