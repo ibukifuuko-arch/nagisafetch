@@ -2593,7 +2593,9 @@ def main():
             break
     try:
         if defaults_path is not None:
-            extra = split_args(defaults_path.read_text(encoding="utf-8", errors="replace"))
+            # utf-8-sig：安装器和记事本存出来的文件带 BOM。按 utf-8 读，BOM 会粘在
+            # 第一个参数前面，argparse 报 unrecognized arguments，每次启动都失败。
+            extra = split_args(defaults_path.read_text(encoding="utf-8-sig", errors="replace"))
             sys.argv = [sys.argv[0]] + extra + sys.argv[1:]
     except Exception as e:
         print(f"default-args 读取失败，忽略: {e}", file=sys.stderr)

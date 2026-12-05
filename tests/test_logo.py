@@ -208,6 +208,39 @@ class SmallLogoTests(unittest.TestCase):
         self.assertNotIn(".-/+oossssoo+/-.", out.stdout)
 
 
+class DefaultArgsBomTest(unittest.TestCase):
+    """default-args 带 BOM 也要能读。
+
+    Windows 安装器用 [Text.Encoding]::UTF8 写这个文件，记事本存成「UTF-8 with BOM」
+    也一样，开头会多一个 BOM。按 utf-8 读，BOM 会粘在第一个参数前面，argparse
+    报 unrecognized arguments，每次启动都失败。
+    """
+
+    def _run(self, content):
+        with tempfile.TemporaryDirectory() as home:
+            cfg = pathlib.Path(home, ".config", "nagisafetch")
+            cfg.mkdir(parents=True)
+            (cfg / "default-args").write_bytes(content)
+            env = dict(os.environ, HOME=home, USERPROFILE=home, COLUMNS="100")
+            env.pop("APPDATA", None)
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--no-color"],
+                capture_output=True, encoding="utf-8", errors="replace",
+                env=env, timeout=60)
+
+    def test_bom_does_not_break_startup(self):
+        # 只拿 --version 自检查不出来：version 动作在检查多余参数之前就退出了
+        out = self._run(b"\xef\xbb\xbf-c minimal --theme rose\r\n")
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertIn("OS:", out.stdout)
+        self.assertNotIn("unrecognized arguments", out.stderr)
+
+    def test_plain_file_still_works(self):
+        out = self._run(b"-c minimal --theme rose\r\n")
+        self.assertEqual(out.returncode, 0, out.stderr[-300:])
+        self.assertIn("OS:", out.stdout)
+
+
 class LogoTableTest(unittest.TestCase):
     """内置 logo 的尺寸约束：太宽会在窄终端里整块消失。"""
 
