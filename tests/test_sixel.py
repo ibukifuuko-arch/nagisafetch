@@ -188,6 +188,15 @@ class AutoProtocolTest(unittest.TestCase):
         self.assertIn("\033_G", out)
         self.assertNotIn("\033P", out)
 
+    def test_wezterm_and_ghostty_pick_kitty(self):
+        # 两个都实现了 kitty 协议、不做 sixel，按 TERM_PROGRAM 认。
+        # 故意混着 WT_SESSION：走 kitty 的话不能吐 Sixel 序列
+        for name in ("WezTerm", "ghostty"):
+            with self.subTest(terminal=name):
+                out = self._run(TERM_PROGRAM=name, TERM="xterm-256color", WT_SESSION="8f3c")
+                self.assertIn("\033_G", out)
+                self.assertNotIn("\033P", out)
+
     def test_no_sixel_env_skips_image(self):
         out = self._run(WT_SESSION="8f3c", NAGISAFETCH_NO_SIXEL="1")
         self.assertNotIn("\033P", out)

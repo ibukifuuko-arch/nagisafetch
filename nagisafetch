@@ -13,7 +13,8 @@ Usage:
 
   --logo-position auto 按终端宽度自适应：窄终端把 logo 挪到顶部，宽终端并排（默认）
   --logo-protocol      图片协议：auto 自动选（kitty > sixel）；都不可用则只画字符 logo
-                       sixel 需 Windows Terminal 1.22+ / Konsole 22.04+；kitty 需 kitty/WezTerm
+                       sixel 需 Windows Terminal 1.22+ / Konsole 22.04+；
+                       kitty 需 kitty / WezTerm / Ghostty
 
 Presets:
   default   常用字段（默认）
@@ -1483,13 +1484,13 @@ def kitty_graphics_ok():
     会直接丢弃，但配套的清屏+右移定位照常生效，结果是「图没了、logo 也没了、
     文字还被推到右边」。所以图片模式下必须先确认终端支持，否则退回 ASCII。
     SSH 到 kitty 时 KITTY_WINDOW_ID 不透传，但 TERM 会保留 xterm-kitty；
-    WezTerm 也实现了同款协议。
+    WezTerm、Ghostty 也实现了同款协议，它们不做 sixel，按 TERM_PROGRAM 认。
     """
     if os.environ.get("KITTY_WINDOW_ID") or os.environ.get("KITTY_LISTEN_ON"):
         return True
     if os.environ.get("TERM", "").startswith("xterm-kitty"):
         return True
-    if os.environ.get("TERM_PROGRAM", "").lower() == "wezterm":
+    if os.environ.get("TERM_PROGRAM", "").lower() in ("wezterm", "ghostty"):
         return True
     return False
 
@@ -2612,7 +2613,7 @@ def main():
     ap.add_argument("--logo-protocol", default="auto", metavar="auto|kitty|sixel",
                     help="图片协议：auto 自动选（kitty > sixel）；"
                          "sixel 需 Windows Terminal 1.22+ / Konsole 22.04+；"
-                         "kitty 需 kitty/WezTerm（旧值 ansi 已移除，退回字符 logo）")
+                         "kitty 需 kitty/WezTerm/Ghostty（旧值 ansi 已移除，退回字符 logo）")
     ap.add_argument("--logo-image-width", type=int, default=40,
                     help="图片 logo 字符宽度，默认 40（高度按比例推算）")
     ap.add_argument("--logo-position", choices=("auto", "left", "top"), default="auto",
@@ -2747,7 +2748,7 @@ def main():
             proto = want
             # 显式 kitty 但终端不支持：给出更具体的提示（下面不重复打通用提示）
             if want == "kitty" and not kitty_graphics_ok():
-                print("logo-image: 当前终端不支持 kitty 协议（需 kitty/WezTerm），"
+                print("logo-image: 当前终端不支持 kitty 协议（需 kitty/WezTerm/Ghostty），"
                       "退回字符 logo", file=sys.stderr)
                 proto = "off"
         else:

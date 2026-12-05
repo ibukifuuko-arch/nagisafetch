@@ -131,7 +131,7 @@ nagisafetch --logo ubuntu-small  # 窄终端用的小号 logo
 ### 图片 logo（kitty / sixel）
 
 ```bash
-# kitty / WezTerm：自动识别，走 kitty graphics 协议
+# kitty / WezTerm / Ghostty：自动识别，走 kitty graphics 协议
 nagisafetch --logo-image ~/wallpaper.png --logo-image-width 22
 
 # Windows Terminal 1.22+ / Konsole 22.04+：自动识别，走 Sixel（像素级真彩）
