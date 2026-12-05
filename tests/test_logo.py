@@ -58,7 +58,7 @@ class LogoAlignmentTest(unittest.TestCase):
             out = subprocess.run(
                 [sys.executable, str(SCRIPT), "--no-color", "--logo", logo,
                  "--logo-position", "left"],
-                capture_output=True, text=True, env=env, timeout=60,
+                capture_output=True, encoding="utf-8", env=env, timeout=60,
             )
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         starts = []
@@ -137,7 +137,7 @@ class ExplicitLogoTest(unittest.TestCase):
             extra = ["--no-color"] if no_color else []
             return subprocess.run(
                 [sys.executable, str(SCRIPT)] + extra + argv,
-                capture_output=True, text=True, env=env, timeout=60)
+                capture_output=True, encoding="utf-8", env=env, timeout=60)
 
     def test_explicit_logo_beats_default_image(self):
         out = self._run(["--logo", "linux"])
@@ -182,7 +182,7 @@ class SmallLogoTests(unittest.TestCase):
             env.pop("APPDATA", None)
             return subprocess.run(
                 [sys.executable, str(SCRIPT), "--no-color", "--logo", logo] + argv,
-                capture_output=True, text=True, env=env, timeout=60)
+                capture_output=True, encoding="utf-8", env=env, timeout=60)
 
     def test_ubuntu_small_is_narrower(self):
         big = nagisafetch.LOGOS["ubuntu"]

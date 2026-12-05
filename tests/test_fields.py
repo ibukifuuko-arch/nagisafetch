@@ -47,7 +47,9 @@ class DebugSwitchTest(unittest.TestCase):
 
         err = io.StringIO()
         # build_lines 开头会取一次 CPU 读数，这里让它读不到，免得碰真实的 /proc
+        # Windows 上字段函数从 WIN_FIELDS 取（只在 IS_WIN 分支定义），有就一起换
         with mock.patch.dict(nagisafetch.FIELDS, {"boom": ("Boom", boom)}), \
+                mock.patch.dict(getattr(nagisafetch, "WIN_FIELDS", {}), {"boom": boom}), \
                 mock.patch.object(nagisafetch, "_cpu_stat", return_value=None), \
                 contextlib.redirect_stderr(err):
             rows = nagisafetch.build_lines({"fields": ["boom"]},

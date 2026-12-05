@@ -88,7 +88,7 @@ class RenderTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--no-color", "--theme", theme,
              "--logo", "linux", "-c", "minimal"],
-            capture_output=True, text=True, env=env, timeout=60)
+            capture_output=True, encoding="utf-8", env=env, timeout=60)
 
     def test_subtitle_from_file(self):
         tmp = tempfile.TemporaryDirectory()

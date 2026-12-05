@@ -141,7 +141,7 @@ class HelpTextTest(unittest.TestCase):
 
     def _help(self):
         out = subprocess.run([sys.executable, str(ROOT / "nagisafetch"), "--help"],
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, encoding="utf-8", timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         return out.stdout
 
@@ -175,7 +175,7 @@ class ListLogosTest(unittest.TestCase):
 
     def _run(self):
         out = subprocess.run([sys.executable, str(ROOT / "nagisafetch"), "--list-logos"],
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, encoding="utf-8", timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         return out.stdout
 
@@ -189,5 +189,5 @@ class ListLogosTest(unittest.TestCase):
 
     def test_help_mentions_the_flag(self):
         out = subprocess.run([sys.executable, str(ROOT / "nagisafetch"), "--help"],
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, encoding="utf-8", timeout=60)
         self.assertIn("--list-logos", out.stdout)

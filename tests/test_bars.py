@@ -71,7 +71,7 @@ class BarsCliTest(unittest.TestCase):
             env = dict(os.environ, COLUMNS="110", HOME=home, USERPROFILE=home)
             env.pop("APPDATA", None)
             out = subprocess.run([sys.executable, str(SCRIPT), "--no-color", "-c", "default", *args],
-                                 capture_output=True, text=True, timeout=60, env=env)
+                                 capture_output=True, encoding="utf-8", timeout=60, env=env)
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         return out.stdout.splitlines()
 

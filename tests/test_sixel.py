@@ -167,7 +167,7 @@ class AutoProtocolTest(unittest.TestCase):
         out = subprocess.run(
             [sys.executable, str(SCRIPT), "--logo-image", str(self.png),
              "--logo-image-width", "20"],
-            capture_output=True, text=True, env=env_full, timeout=60)
+            capture_output=True, encoding="utf-8", env=env_full, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr[-400:])
         return out.stdout
 
