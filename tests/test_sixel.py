@@ -7,6 +7,7 @@ import importlib.machinery
 import importlib.util
 import os
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -253,6 +254,14 @@ class SixelEncodeTest(unittest.TestCase):
         # 每条 band 都该有内容，否则说明推进丢了
         empty = [y for y in range(0, ph, 6) if all(v < 0 for v in got[y])]
         self.assertEqual(empty, [])
+
+    def test_long_runs_are_split_at_255(self):
+        # 行程上限 255，更长的要分段。700 列的平色图应该切成 255 + 255 + 190。
+        # sixel_image_escape 会把宽度钳到 200 列，所以直接调编码器
+        seq = nagisafetch._sixel_encode(700, 8, [[0] * 700 for _ in range(8)], [(0, 0, 0)])
+        self.assertEqual([int(n) for n in re.findall(r"!(\d+)", seq)], [255, 255, 190] * 2)
+        got = _decode_sixel("\033P9;1q" + seq + "\033\\", 700, 8)
+        self.assertEqual({v for row in got for v in row}, {0})
 
 
 if __name__ == "__main__":

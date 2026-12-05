@@ -1064,11 +1064,15 @@ WINDOWS_LOGO_RGB = {
 # SSH 到 Windows/cmd 时本地 Windows Terminal 能直接显示，无需本地存在该文件。
 # --------------------------------------------------------------------------
 
+# 图片 logo 是外部输入，又是纯 Python 解码：像素数超过这个值的 PNG 不收，
+# 不然一张图要算好几秒
+MAX_PIXELS = 1_000_000
+
+
 def _png_decode(data):
     """安全解码非隔行 PNG；拒绝损坏、超大或超出支持范围的输入。"""
     # 图片 logo 是外部输入：限制压缩文件、尺寸和解压后的数据量，避免内存耗尽。
     max_file = 20 * 1024 * 1024
-    max_pixels = 1_000_000
     max_decoded = 32 * 1024 * 1024
     if not isinstance(data, (bytes, bytearray)) or len(data) < 33 or len(data) > max_file:
         return None
@@ -1120,7 +1124,7 @@ def _png_decode(data):
         if not ihdr or not seen_iend or not idat:
             return None
         w, h, bd, ct, comp, filt, inter = ihdr
-        if (w <= 0 or h <= 0 or w * h > max_pixels or
+        if (w <= 0 or h <= 0 or w * h > MAX_PIXELS or
                 w > 20000 or h > 20000 or comp != 0 or filt != 0 or inter != 0):
             return None
         allowed_depths = {
@@ -1170,29 +1174,8 @@ def _png_decode(data):
         def to8(value):
             return value * 255 // maxv
 
-        for _y in range(h):
-            f = raw[p]
-            p += 1
-            if f > 4:
-                return None
-            scan = bytearray(raw[p:p + stride])
-            p += stride
-            for i in range(stride):
-                a = scan[i - bpp] if i >= bpp else 0
-                b = prev[i]
-                c = prev[i - bpp] if i >= bpp else 0
-                if f == 1:
-                    scan[i] = (scan[i] + a) & 255
-                elif f == 2:
-                    scan[i] = (scan[i] + b) & 255
-                elif f == 3:
-                    scan[i] = (scan[i] + ((a + b) >> 1)) & 255
-                elif f == 4:
-                    pp = a + b - c
-                    pa, pb, pc = abs(pp - a), abs(pp - b), abs(pp - c)
-                    predictor = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
-                    scan[i] = (scan[i] + predictor) & 255
-
+        def unpack(scan):
+            """逐像素取值，低位深和 16 位走这里；索引越界返回 None。"""
             row = []
             for x in range(w):
                 if ct == 0:
@@ -1220,6 +1203,72 @@ def _png_decode(data):
                 elif ct == 6:
                     r, g, b, a = (sample(scan, x, i) for i in range(4))
                     row.append((to8(r), to8(g), to8(b), to8(a)))
+            return row
+
+        for _y in range(h):
+            f = raw[p]
+            p += 1
+            if f > 4:
+                return None
+            scan = bytearray(raw[p:p + stride])
+            p += stride
+            # 去滤波按类型各写一个循环。以前每个字节都先把 a/b/c 取齐再判断类型，
+            # 类型判断又嵌在最里层，Paeth 行的耗时大半花在这上面。
+            if f == 1:
+                for i in range(bpp, stride):
+                    scan[i] = (scan[i] + scan[i - bpp]) & 255
+            elif f == 2:
+                for i in range(stride):
+                    scan[i] = (scan[i] + prev[i]) & 255
+            elif f == 3:
+                for i in range(stride):
+                    a = scan[i - bpp] if i >= bpp else 0
+                    scan[i] = (scan[i] + ((a + prev[i]) >> 1)) & 255
+            elif f == 4:
+                # 头 bpp 个字节左边没有邻居，predictor 就是正上方那个
+                for i in range(bpp):
+                    scan[i] = (scan[i] + prev[i]) & 255
+                for i in range(bpp, stride):
+                    a = scan[i - bpp]
+                    b = prev[i]
+                    c = prev[i - bpp]
+                    # p = a + b - c，所以 |p-a| 就是 |b-c|，|p-b| 就是 |a-c|
+                    pa = abs(b - c)
+                    pb = abs(a - c)
+                    pc = abs(a + b - 2 * c)
+                    if pa <= pb and pa <= pc:
+                        scan[i] = (scan[i] + a) & 255
+                    elif pb <= pc:
+                        scan[i] = (scan[i] + b) & 255
+                    else:
+                        scan[i] = (scan[i] + c) & 255
+
+            if bd == 8:
+                # 8 位是绝大多数 PNG 的位深。按通道切片取像素，比逐像素调 sample() 快一个数量级
+                if ct == 6:
+                    row = list(zip(scan[0::4], scan[1::4], scan[2::4], scan[3::4]))
+                elif ct == 2:
+                    if trns is None:
+                        row = [px + (255,) for px in zip(scan[0::3], scan[1::3], scan[2::3])]
+                    else:
+                        key = tuple(int.from_bytes(trns[i:i + 2], "big") for i in (0, 2, 4))
+                        row = [(r, g, b, 0 if (r, g, b) == key else 255)
+                               for r, g, b in zip(scan[0::3], scan[1::3], scan[2::3])]
+                elif ct == 4:
+                    row = [(g, g, g, a) for g, a in zip(scan[0::2], scan[1::2])]
+                elif ct == 3:
+                    if max(scan) * 3 + 2 >= len(plte):
+                        return None
+                    row = [(plte[pi * 3], plte[pi * 3 + 1], plte[pi * 3 + 2],
+                            trns[pi] if trns is not None and pi < len(trns) else 255)
+                           for pi in scan]
+                else:
+                    gray = int.from_bytes(trns, "big") if trns is not None else None
+                    row = [(v, v, v, 255 if v != gray else 0) for v in scan]
+            else:
+                row = unpack(scan)
+                if row is None:
+                    return None
             rows.append(row)
             prev = scan
         return w, h, rows
@@ -1283,34 +1332,34 @@ def _img_quantize(w, h, rows, max_colors=256):
             for x in range(w)] for y in range(h)]
     return palette, idx
 
+# sixel 字符 = 0x3F + 6bit 掩码
+SIXEL_CHARS = tuple(chr(63 + i) for i in range(64))
+# 行程编码：连续 2~255 个相同字符折成 !N。上限 255，更长的行程 sub 会分段各折一次
+SIXEL_RLE = re.compile(r"(.)\1{1,254}")
+
+
 def _sixel_encode(w, h, idx, palette):
     parts = ["#%d;2;%d;%d;%d" % (i, r * 100 // 255, g * 100 // 255, b * 100 // 255)
              for i, (r, g, b) in enumerate(palette)]
     cur = None
     for by in range(0, h, 6):
-        colors = {idx[yy][x] for yy in range(by, min(by + 6, h)) for x in range(w)
-                  if idx[yy][x] >= 0}
-        for color in sorted(colors):
+        # 一趟扫完这 6 行，把每列的掩码按颜色分进各自的缓冲区。以前是每种颜色
+        # 都重扫一遍整行，颜色一多光编码就要两秒多。
+        masks = {}
+        for dy, line in enumerate(idx[by:by + 6]):
+            bit = 1 << dy
+            for x, color in enumerate(line):
+                if color >= 0:
+                    m = masks.get(color)
+                    if m is None:
+                        m = masks[color] = [0] * w
+                    m[x] |= bit
+        for color, m in sorted(masks.items()):
             if color != cur:
                 parts.append("#%d" % color)
                 cur = color
-            chars = []
-            for x in range(w):
-                mask = 0
-                for dy in range(6):
-                    yy = by + dy
-                    if yy < h and idx[yy][x] == color:
-                        mask |= 1 << dy
-                chars.append(chr(63 + mask))  # sixel 字符 = 0x3F + 6bit 掩码
-            s, buf, i = "".join(chars), [], 0
-            while i < len(s):  # !N 行程编码；N 上限 255，超出要分段
-                j = i + 1
-                while j < len(s) and s[j] == s[i] and j - i < 255:
-                    j += 1
-                n = j - i
-                buf.append("!" + str(n) + s[i] if n >= 2 else s[i])
-                i = j
-            parts.append("".join(buf))
+            s = "".join([SIXEL_CHARS[v] for v in m])
+            parts.append(SIXEL_RLE.sub(lambda run: "!%d%s" % (len(run[0]), run[1]), s))
             # 同一 band 内换色：Sixel 的回车符是 "$"（不是 CR 0x0D，也不是 BS）。
             # DCS 里的裸控制字符会被终端当成真正的控制符执行，轻则位置错乱，
             # 重则整段数据被当成正文吐出来——WT 上就是"一堆乱码 + 图不显示"。
@@ -1390,6 +1439,13 @@ def sixel_ok():
         return True
     return False
 
+def png_size(header):
+    """PNG 文件头（前 24 字节）里的 (宽, 高)；签名或 IHDR 不对返回 None。"""
+    if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", header[16:24])
+
+
 def kitty_image_escape(path, width=40, height=None, align="left"):
     """用 kitty graphics 协议的 kitty-direct 方式显示图片，做法参照 fastfetch image.c:387。
 
@@ -1404,14 +1460,13 @@ def kitty_image_escape(path, width=40, height=None, align="left"):
         return None, 0
     try:
         with p.open("rb") as fh:
-            header = fh.read(24)
-        if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
-            return None, 0
-        iw, ih = struct.unpack(">II", header[16:24])
-        if not iw or not ih or iw > 20000 or ih > 20000 or iw * ih > 1_000_000:
-            return None, 0
-    except (OSError, struct.error):
+            size = png_size(fh.read(24))
+    except OSError:
         return None, 0
+    # 像素数不设上限：图由终端自己读、自己缩，这边只看文件头
+    if not size or not all(size) or max(size) > 20000:
+        return None, 0
+    iw, ih = size
     width = max(1, min(200, int(width)))
     # fastfetch: kitty-direct 通过文件路径让终端读取 PNG。
     b64 = base64.b64encode(str(p).encode("utf-8")).decode("ascii")
@@ -2722,18 +2777,28 @@ def main():
                 print(f"logo-image: 渲染失败，退回 ASCII（{exc}）", file=sys.stderr)
                 seq, rows, cols = None, 0, 0
             if seq is None:
-                # 文件不存在 / 是 JPEG / 非 PNG：给出明确提示后退回 ASCII
+                # 文件不存在 / 是 JPEG / 非 PNG / 太大：给出明确提示后退回 ASCII
                 try:
                     with open(os.path.expanduser(args.logo_image), "rb") as _fh:
-                        if _fh.read(3) == b"\xff\xd8\xff":
-                            print("logo-image: 是 JPEG——只支持 PNG，请先转成 PNG"
-                                  "（如 magick in.jpg out.png）", file=sys.stderr)
-                        else:
-                            print(f"logo-image: 不是有效 PNG: {args.logo_image}（退回 ASCII）",
-                                  file=sys.stderr)
+                        head = _fh.read(24)
                 except OSError:
                     print(f"logo-image: 读不到文件: {args.logo_image}（退回 ASCII）",
                           file=sys.stderr)
+                else:
+                    if head[:3] == b"\xff\xd8\xff":
+                        print("logo-image: 是 JPEG——只支持 PNG，请先转成 PNG"
+                              "（如 magick in.jpg out.png）", file=sys.stderr)
+                    else:
+                        size = png_size(head)
+                        if proto == "sixel" and size and size[0] * size[1] > MAX_PIXELS:
+                            # 超限和「不是 PNG」以前是同一句提示，合法的大图也被说成文件坏了
+                            print(f"logo-image: 图片 {size[0]}x{size[1]}，共 "
+                                  f"{size[0] * size[1] / 1e4:.0f} 万像素，超过 Sixel 的上限 "
+                                  f"{MAX_PIXELS / 1e4:.0f} 万（纯 Python 解码太慢），"
+                                  "先缩小一点（退回 ASCII）", file=sys.stderr)
+                        else:
+                            print(f"logo-image: 不是有效 PNG: {args.logo_image}（退回 ASCII）",
+                                  file=sys.stderr)
                 args.logo_image = None
             else:
                 args.img_protocol_used = proto

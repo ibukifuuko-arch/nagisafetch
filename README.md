@@ -135,10 +135,10 @@ nagisafetch --logo ubuntu-small  # 窄终端用的小号 logo
 nagisafetch --logo-image ~/wallpaper.png --logo-image-width 22
 
 # Windows Terminal 1.22+ / Konsole 22.04+：自动识别，走 Sixel（像素级真彩）
-nagisafetch --logo-image ~/wallpaper.png --logo-image-width 22
+nagisafetch --logo-image ~/.config/nagisafetch/logo.png --logo-image-width 22
 ```
 
-只收 PNG，JPEG 得先转一下。两者都不支持时（SSH、老终端、手机）不画图，退回字符 logo。半块字符图是上一版的妥协，22 列宽只有 22 个横向采样点，看着像马赛克，1.1.0 起移除。
+只收 PNG，JPEG 得先转一下。Sixel 这边是纯 Python 解码，100 万像素以上的图不收，会提示你先缩小；kitty 那边图交给终端自己读，不设限。两者都不支持时（SSH、老终端、手机）不画图，退回字符 logo。半块字符图是上一版的妥协，22 列宽只有 22 个横向采样点，看着像马赛克，1.1.0 起移除。
 
 `--logo-protocol` 三个值：
 
