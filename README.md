@@ -80,24 +80,23 @@ chmod +x ~/.local/bin/nagisafetch
 CNB 源一行装，PowerShell 里贴：
 
 ```powershell
-irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 | iex
+irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 -OutFile $env:TEMP\install-cn.ps1; if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\install-cn.ps1 }
 ```
 
-它会从 CNB 下载脚本本体再安装，不用先手动拿文件。要是提示文字出现乱码，那是 PowerShell 5.1 解 UTF-8 的老毛病，把脚本存下来跑就正常：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install-cn.ps1
-```
+它会先把安装脚本下载到临时目录再运行，不用先手动拿文件。不要用 `irm ... | iex`：脚本带 UTF-8 BOM，PowerShell 5.1 的 `iex` 会把行首的 BOM 当成命令名，报“术语不被识别”。
 
 Python 不在 PATH 里（绿色版解压的、装了多个版本想指定某一个），显式给路径：
 
 ```powershell
-# 存文件方式，两个脚本都认 -Python
+# 一行装后面直接加 -Python，两个脚本都认
+irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 -OutFile $env:TEMP\install-cn.ps1; if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\install-cn.ps1 -Python "C:\py312\python.exe" }
+
+# 存文件方式也一样
 powershell -ExecutionPolicy Bypass -File .\install-cn.ps1 -Python "C:\py312\python.exe"
 
-# 一行装方式传不了参数，改用环境变量
+# 或者先设环境变量再执行一行装
 $env:NF_PYTHON = "C:\py312\python.exe"
-irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 | iex
+irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 -OutFile $env:TEMP\install-cn.ps1; if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\install-cn.ps1 }
 ```
 
 绿色版去[华为云镜像](https://mirrors.huaweicloud.com/python/3.12.10/)下 `python-3.12.10-embed-amd64.zip`，解压到任意目录就能用，不用安装。

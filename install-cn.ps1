@@ -1,10 +1,11 @@
 ﻿# nagisafetch Windows 一键安装（PowerShell，CNB 源，国内直连，不依赖 GitHub）
 # 用法（二选一）：
-#   一行装:  irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 | iex
+#   一行装:  irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 -OutFile $env:TEMP\install-cn.ps1; if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\install-cn.ps1 }
 #   存成文件: powershell -ExecutionPolicy Bypass -File install-cn.ps1
 #   指定解释器（绿色版 / 非标准路径）：
 #       存文件方式：powershell -ExecutionPolicy Bypass -File install-cn.ps1 -Python "C:\py312\python.exe"
-#       一行装方式：先 $env:NF_PYTHON = "C:\py312\python.exe"，再执行 irm ... | iex
+#       一行装方式：后面再加 -Python "C:\py312\python.exe"，或先设 $env:NF_PYTHON 再执行
+# 注意：不要用 irm ... | iex。脚本带 UTF-8 BOM，PowerShell 5.1 的 iex 会把行首的 BOM 当成命令名，报“术语不被识别”。
 # 零第三方依赖：只需系统里有 Python 3.8+。
 
 $ErrorActionPreference = "Stop"
@@ -46,9 +47,9 @@ if (-not (Test-Path $tmpScript) -or (Get-Item $tmpScript).Length -lt 1000) {
 Write-Host "    已下载脚本: $tmpScript"
 
 # 1) 找 Python
-# 这里不用 param()：param 会让 `irm ... | iex` 报错，只能读环境变量或 $args。
-#   irm 方式：先 $env:NF_PYTHON = "C:\py312\python.exe"
+# 这里不用 param()：-Python 走 $args 解析，也认 $env:NF_PYTHON 环境变量。
 #   -File 方式：-File install-cn.ps1 -Python "C:\py312\python.exe"
+#   环境变量：先 $env:NF_PYTHON = "C:\py312\python.exe" 再执行
 $override = $env:NF_PYTHON
 if (-not $override -and $args.Count -ge 2) {
     for ($i = 0; $i -lt $args.Count - 1; $i++) {
