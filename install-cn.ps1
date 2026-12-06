@@ -5,7 +5,7 @@
 #   指定解释器（绿色版 / 非标准路径）：
 #       存文件方式：powershell -ExecutionPolicy Bypass -File install-cn.ps1 -Python "C:\py312\python.exe"
 #       一行装方式：后面再加 -Python "C:\py312\python.exe"，或先设 $env:NF_PYTHON 再执行
-# 注意：不要用 irm ... | iex。脚本带 UTF-8 BOM，PowerShell 5.1 的 iex 会把行首的 BOM 当成命令名，报“术语不被识别”。
+# 别用 irm ... | iex：脚本带 UTF-8 BOM，PS 5.1 的 iex 不认，第一行就报错。
 # 零第三方依赖：只需系统里有 Python 3.8+。
 
 $ErrorActionPreference = "Stop"

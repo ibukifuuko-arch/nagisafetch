@@ -83,18 +83,16 @@ CNB 源一行装，PowerShell 里贴：
 irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 -OutFile $env:TEMP\install-cn.ps1; if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\install-cn.ps1 }
 ```
 
-它会先把安装脚本下载到临时目录再运行，不用先手动拿文件。不要用 `irm ... | iex`：脚本带 UTF-8 BOM，PowerShell 5.1 的 `iex` 会把行首的 BOM 当成命令名，报“术语不被识别”。
-
 Python 不在 PATH 里（绿色版解压的、装了多个版本想指定某一个），显式给路径：
 
 ```powershell
-# 一行装后面直接加 -Python，两个脚本都认
+# 一行装：后面加 -Python 就行
 irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 -OutFile $env:TEMP\install-cn.ps1; if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\install-cn.ps1 -Python "C:\py312\python.exe" }
 
-# 存文件方式也一样
+# 存文件也一样
 powershell -ExecutionPolicy Bypass -File .\install-cn.ps1 -Python "C:\py312\python.exe"
 
-# 或者先设环境变量再执行一行装
+# 或者先设环境变量
 $env:NF_PYTHON = "C:\py312\python.exe"
 irm https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/install-cn.ps1 -OutFile $env:TEMP\install-cn.ps1; if ($?) { powershell -ExecutionPolicy Bypass -File $env:TEMP\install-cn.ps1 }
 ```
