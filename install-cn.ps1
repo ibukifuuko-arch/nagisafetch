@@ -68,7 +68,7 @@ if ($override) {
         if (Test-Py $c.e $c.a) { $pyExe = $c.e; $pyArgs = $c.a; break }
     }
     if (-not $pyExe) {
-        Fail "没找到 Python 3.8+。装一个：winget install Python.Python.3.12；或用绿色版并先设 `$env:NF_PYTHON。"
+        Fail "没找到 Python 3.8+。装一个：winget install Python.Python.3.12；或用绿色版，先设 `$env:NF_PYTHON 再跑。"
     }
 }
 $pyVer = & $pyExe @pyArgs --version 2>&1
@@ -88,13 +88,12 @@ Write-Host "    脚本: $ScriptPath"
 
 # 3) 写 .cmd 包装
 # chcp 65001：nagisafetch 内部强制 stdout 为 UTF-8，控制台留在 936 会把 █ ✦ ° 显示成乱码。
-# 用 [IO.File] 按系统 ANSI（中文系统 936）写，绿色版 Python 路径含中文时 cmd 也能解析。
-# 不用 [Text.Encoding]::Default：它在 PowerShell 7 里是 UTF-8，而 cmd 按 ANSI 读，路径会乱。
-$ansi = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage)
+# 按 UTF-8（带 BOM）写，cmd 会跳过 BOM，路径含中文也不会乱。
+# 以前按系统 ANSI 写，chcp 一换码，路径那行就按 UTF-8 读，中文直接乱掉。
 $prefix = "`"$pyExe`""
 if ($pyArgs.Count -gt 0) { $prefix += " " + ($pyArgs -join ' ') }
 $cmdText = "@echo off`r`nchcp 65001 >nul 2>&1`r`n$prefix `"%~dp0nagisafetch.py`" %*`r`n"
-[IO.File]::WriteAllText($CmdPath, $cmdText, $ansi)
+[IO.File]::WriteAllText($CmdPath, $cmdText, [Text.Encoding]::UTF8)
 Write-Host "    启动器: $CmdPath"
 
 # 4) 把安装目录加进用户 PATH（幂等，保留 REG_EXPAND_SZ）
@@ -106,7 +105,9 @@ $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
 try { $kind = $key.GetValueKind("Path") } catch {}
 $rawParts = @($rawPath -split ';')
 $parts = @($rawParts | Where-Object { $_.Trim() -ne "" })
-if ($parts -contains $InstallDir) {
+# PATH 里可能是 %LOCALAPPDATA% 没展开的写法，直接比会认不出，先展开、去尾斜杠再比。
+$hasDir = @($parts | ForEach-Object { ([Environment]::ExpandEnvironmentVariables($_)).TrimEnd('\') }) -contains $InstallDir.TrimEnd('\')
+if ($hasDir) {
     # 旧版脚本用 [Environment]::SetEnvironmentVariable 直接拼，原值尾部的 ';'
     # 会让新条目前面多出一个空项（a;;C:\...\nagisafetch）。已包含时也规范化一次。
     if ($parts.Count -ne $rawParts.Count) {
