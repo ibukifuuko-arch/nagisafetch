@@ -135,7 +135,7 @@ def run(cmd, timeout=3):
     try:
         out = subprocess.run(
             cmd, shell=isinstance(cmd, str), capture_output=True,
-            text=True, timeout=timeout,
+            text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
         return out.stdout.strip()
     except Exception:
@@ -290,9 +290,12 @@ if IS_WIN:
     def win_ps(script, timeout=8):
         """调 PowerShell -NoProfile 执行脚本，返回 stdout；失败返回 ''。"""
         try:
+            # 不指定 encoding：PowerShell 按系统代码页输出（中文 Windows 是
+            # GBK），硬编码 UTF-8 会把中文输出解成乱码；但必须给 errors，
+            # 否则个别无法解码的字节会抛 UnicodeDecodeError，字段被吞成空串。
             out = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                capture_output=True, text=True, timeout=timeout,
+                capture_output=True, text=True, errors="replace", timeout=timeout,
             )
             return out.stdout.strip()
         except Exception:
@@ -312,8 +315,12 @@ if IS_WIN:
         try:
             root = winreg.HKEY_LOCAL_MACHINE if hive == "HKLM" else winreg.HKEY_CURRENT_USER
             k = winreg.OpenKey(root, path)
-            v, _ = winreg.QueryValueEx(k, name)
-            winreg.CloseKey(k)
+            try:
+                v, _ = winreg.QueryValueEx(k, name)
+            finally:
+                # 查询失败也要关句柄，否则每次失败都漏一个。OpenKey 本身
+                # 抛异常时还没有句柄，不需要关。
+                winreg.CloseKey(k)
             return str(v).strip()
         except Exception:
             return ""
@@ -2017,9 +2024,20 @@ def _net_ifaces():
             if m:
                 iface = m.group(1).split("@")[0]
                 continue
-            m = re.search(r"inet\s+(?:addr:)?(\d+\.\d+\.\d+\.\d+/\d+)", line)
+            m = re.search(r"inet\s+(?:addr:)?(\d+\.\d+\.\d+\.\d+)(?:/(\d+))?", line)
             if m and iface and iface != "lo":
-                result.append((iface, m.group(1)))
+                ip = m.group(1)
+                plen = m.group(2)
+                if plen is None:
+                    # ifconfig 不带 /前缀：从同行的 Mask: 换算，没有就按 /32。
+                    # "ip -4 addr show" 自带 /24，走上面 group(2) 的分支。
+                    mm = re.search(r"Mask:(\d+\.\d+\.\d+\.\d+)", line)
+                    if mm:
+                        plen = str(sum(bin(int(x)).count("1")
+                                       for x in mm.group(1).split(".")))
+                    else:
+                        plen = "32"
+                result.append((iface, f"{ip}/{plen}"))
     return result
 
 def f_ip():
@@ -2032,9 +2050,11 @@ def f_ip():
     return (", ".join(ips) if ips else None), None
 
 def f_vpn():
-    """单独的 VPN 虚拟网卡 IP（tun/wg/tailscale/zerotier）。"""
+    """单独的 VPN 虚拟网卡 IP（tun/wg/tailscale/zerotier/easytier）。"""
     ips = [f"{iface}: {cidr}" for iface, cidr in _net_ifaces()
-           if re.match(r"^(tun|tap|wg|tailscale|zerotier|zt|ppp)", iface)]
+           if (re.match(r"^(tun|tap|wg|tailscale|zerotier|zt|ppp|et_|easytier)",
+                        iface, re.I)
+               or cidr.startswith("10.144."))]  # EasyTier 默认网段兜底
     return (", ".join(ips) if ips else None), None
 
 def _binder_battery_prop(prop_id):
@@ -2236,6 +2256,10 @@ def f_init():
         return None, None
     ver = run([init, "--version"], timeout=2)
     first = ver.splitlines()[0] if ver else ""
+    if first and first.lower().startswith(init.lower()):
+        # "systemd --version" 首行本身就是 "systemd 255 …"，再拼 init 名
+        # 会变成 "systemd systemd 255 …"。
+        return first, None
     return (f"{init} {first}" if first else init), None
 
 def f_locale():
@@ -2695,7 +2719,6 @@ def main():
     # 前置到 argv，用户显式参数在后会覆盖。文件不存在则无影响（AstrBot/Termux 不受牵连）。
     # 兼容旧路径 ~/.config/sysfetch/default-args（老用户升级不丢配置）。
     # Windows 额外认 %APPDATA%\nagisafetch\default-args（安装脚本写这里）
-    user_argv = sys.argv[1:]  # 记下用户真正敲的参数，后面判断 --logo 是否显式给过
     defaults_path = None
     _cands = ["~/.config/nagisafetch/default-args", "~/.config/sysfetch/default-args"]
     if IS_WIN and os.environ.get("APPDATA"):
@@ -2714,9 +2737,11 @@ def main():
     except Exception as e:
         print(f"default-args 读取失败，忽略: {e}", file=sys.stderr)
     args = ap.parse_args()
-    # 显式写了 --logo（包括 --logo off）就以它为准。default-args 里的 --logo-image
-    # 是另一条独立参数，会照样生效并把字符 logo 顶掉，用户会以为 --logo 没起作用。
-    if any(a == "--logo" or a.startswith("--logo=") for a in user_argv):
+    # 显式给了 --logo（包括 --logo off）就以它为准：--logo 默认是 None，
+    # 解析后非 None 说明它在命令行或 default-args 里出现过。只看命令行
+    # 会漏掉 default-args 里的 --logo，--logo-image 照样生效并把字符
+    # logo 顶掉，用户会以为 --logo 没起作用。
+    if args.logo is not None:
         args.logo_image = None
     # 防止极端宽度参数令图片渲染申请过多内存；也不能比终端还宽——Sixel 是按列
     # 定位的，超出终端宽度会被裁掉，图和文字就对不上了。
@@ -2743,9 +2768,15 @@ def main():
         return
 
     global _GPU_SHOW_ALL, _DISK_SHOW_ALL
-    _GPU_SHOW_ALL = (args.config == "all")
-    _DISK_SHOW_ALL = (args.config == "all")
     cfg = load_config(args.config)
+    # all 专属的展开（全部 GPU / 全部磁盘）不能只认 "-c all" 这四个字：
+    # JSON 配置写得和 all 预设等价时也要触发——groups 等于 ALL_GROUPS，
+    # 或 fields 盖满全部 31 个字段。default / minimal / sora 仍是 False。
+    _GPU_SHOW_ALL = _DISK_SHOW_ALL = (
+        cfg.get("_preset") == "all"
+        or cfg.get("groups") == ALL_GROUPS
+        or set(cfg.get("fields") or ()) >= set(FIELDS)
+    )
     # --field 覆盖：切到 classic 风格，只渲染指定字段
     if args.field:
         bad = [k for k in args.field if k not in FIELDS]
