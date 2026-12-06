@@ -1658,16 +1658,26 @@ def f_cpu():
         model = getprop("ro.hardware") or None
 
     threads = os.cpu_count() or 0
-    # 数 (physical id, core id) 对得到真实物理核数
+    # 数 (physical id, core id) 对得到真实物理核数。
+    # 每个 processor 段结束（或下一段开始）时才记一对：physical id 先更新、
+    # core id 还没更新时记，会把“新 socket + 旧 core”这个不存在的组合也记进去，
+    # 非对称多路 CPU 上核数会超过线程数。
     phys_id = core_id = None
     pairs = set()
+
+    def _flush_pair():
+        if phys_id is not None and core_id is not None:
+            pairs.add((phys_id, core_id))
+
     for line in cpuinfo.splitlines():
-        if line.startswith("physical id"):
+        if line.startswith("processor"):
+            _flush_pair()
+            phys_id = core_id = None
+        elif line.startswith("physical id"):
             phys_id = line.split(":", 1)[1].strip()
         elif line.startswith("core id"):
             core_id = line.split(":", 1)[1].strip()
-        if phys_id is not None and core_id is not None:
-            pairs.add((phys_id, core_id))
+    _flush_pair()
     cores = len(pairs) if pairs else None
     model = re.sub(r"\s+", " ", model).strip() if model else model
     if model and threads:
@@ -2387,7 +2397,9 @@ def build_lines(cfg, args, pal):
         _cpu_sample = stat + (time.monotonic(),)
 
     if args.style == "classic":
-        order = fields or [k for g in groups.values() for k in g]
+        # fields 显式给了（哪怕全是无效名、过滤后为空）也不回默认预设：
+        # 空列表用 `or` 会被当成“没给”，全写错时静默渲染默认预设。
+        order = fields if fields is not None else [k for g in groups.values() for k in g]
         for key in order:
             if key not in FIELDS:
                 continue
@@ -2607,6 +2619,10 @@ def load_config(path):
             # fields 只在 classic 风格下生效，grouped 只认 groups
             cfg["style"] = "classic"
         bad = [k for k in cfg.get("fields", []) if k not in FIELDS]
+        if cfg.get("fields") and not [k for k in cfg["fields"] if k in FIELDS]:
+            # 全写错时不再静默渲染默认预设：和“路径写错、JSON 写坏直接退出”一致。
+            # sys.exit(字符串) 本身就会把消息打到 stderr，这里不再另行打印，避免重复。
+            sys.exit(f"unknown field(s) in config: {', '.join(bad)}")
         if bad:
             # 和 --field 一样只警告不退出。写错的字段名以前直接跳过，输出里少一行
             # 也没人知道为什么（kernel / kern 就很容易拼错）
@@ -2733,9 +2749,13 @@ def main():
     # --field 覆盖：切到 classic 风格，只渲染指定字段
     if args.field:
         bad = [k for k in args.field if k not in FIELDS]
+        cfg["fields"] = [k for k in args.field if k in FIELDS]
+        if not cfg["fields"]:
+            # 全写错时直接退出，不静默渲染默认预设（和 -c 路径/JSON 写坏一致）。
+            # sys.exit(字符串) 本身就会把消息打到 stderr，这里不再另行打印，避免重复。
+            sys.exit(f"unknown field(s): {', '.join(bad)}")
         if bad:
             print(f"unknown field(s): {', '.join(bad)}", file=sys.stderr)
-        cfg["fields"] = [k for k in args.field if k in FIELDS]
         cfg.pop("groups", None)
         args.style = "classic"
     if args.style is None:
