@@ -142,5 +142,65 @@ class DiskFallbackTest(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["Disk (/)"])
 
 
+# Android/chroot 的挂载表：apex 和动态分区各是独立 dm 设备，
+# / 是 bind mount（dev 不是 /dev/ 开头），只剩 /opt 和 /data 是真盘
+ANDROID_MOUNTS = """\
+/dev/block/dm-10 /apex/com.android.runtime ext4 ro 0 0
+/dev/block/dm-11 /apex/com.android.media ext4 ro 0 0
+/dev/block/dm-12 /system ext4 ro 0 0
+/dev/block/dm-13 /vendor ext4 ro 0 0
+/dev/block/dm-14 /product ext4 ro 0 0
+/dev/block/dm-55 /opt f2fs rw 0 0
+/dev/block/dm-56 /data f2fs rw 0 0
+"""
+
+ANDROID_DEV = {"/apex/com.android.runtime": 10, "/apex/com.android.media": 11,
+               "/system": 12, "/vendor": 13, "/product": 14,
+               "/opt": 55, "/data": 56, "/": 55}
+ANDROID_SIZE = {"/opt": 200, "/data": 100, "/": 200}
+
+
+class AndroidMountsTest(unittest.TestCase):
+    def _run(self, dev, show_all):
+        def stat(path):
+            if path not in dev:
+                raise OSError(2, "No such file or directory")
+            return types.SimpleNamespace(st_dev=dev[path])
+
+        def statvfs(path):
+            blocks = ANDROID_SIZE.get(path, 1) * 1000
+            return types.SimpleNamespace(f_blocks=blocks, f_frsize=1024,
+                                         f_bfree=blocks // 2,
+                                         f_bavail=blocks // 2)
+
+        fake_os = types.SimpleNamespace(stat=stat, statvfs=statvfs)
+        with mock.patch.object(nagisafetch, "os", fake_os), \
+             mock.patch.object(nagisafetch, "read_file",
+                               side_effect=lambda p: ANDROID_MOUNTS), \
+             mock.patch.object(nagisafetch, "is_termux", return_value=False), \
+             mock.patch.object(nagisafetch, "_DISK_SHOW_ALL", show_all):
+            mounts = nagisafetch.real_mounts()
+            rows, _ = nagisafetch.f_disk()
+        return mounts, rows
+
+    def test_android_pseudo_mounts_filtered(self):
+        mounts, _ = self._run(ANDROID_DEV, show_all=True)
+        self.assertEqual(mounts, ["/data", "/opt"])
+
+    def test_root_same_device_as_opt_not_duplicated(self):
+        # chroot 里 / 和 /opt 同在 dm-55 上，补 / 会出现两行一样的盘
+        _, rows = self._run(ANDROID_DEV, show_all=True)
+        self.assertEqual([r[0] for r in rows],
+                         ["Disk (/data)", "Disk (/opt)"])
+
+    def test_root_filled_when_on_other_device(self):
+        # / 的设备和列表里任何挂载点都不同 → 把 / 补回来并排第一
+        dev = dict(ANDROID_DEV)
+        dev["/"] = 99
+        _, rows = self._run(dev, show_all=True)
+        self.assertEqual([r[0] for r in rows],
+                         ["Disk (/)", "Disk (/data)", "Disk (/opt)"])
+
+
 if __name__ == "__main__":
     unittest.main()

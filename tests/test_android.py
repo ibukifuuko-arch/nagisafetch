@@ -138,6 +138,34 @@ class FHostAndroidTest(unittest.TestCase):
         self.assertEqual(result, ("MT6878", None))
 
 
+class BuildPropModelTest(unittest.TestCase):
+    def test_duplicate_keys_last_value_wins(self):
+        # build.prop 里同名 key 出现两次：前面是 MTK 占位（alps /
+        # mgvi_64_armv82），真值在后面。setdefault 会取错，必须覆盖。
+        files = {
+            "/odm/etc/build.prop":
+                "ro.product.odm.model=mgvi_64_armv82\n"
+                "ro.product.odm.model=lapis\n",
+            "/vendor/build.prop":
+                "ro.product.vendor.brand=alps\n"
+                "ro.product.vendor.brand=Redmi\n"
+                "ro.product.vendor.model=mgvi_64_armv82\n"
+                "ro.product.vendor.model=lapis\n",
+        }
+        with mock.patch.object(nagisafetch, "read_file",
+                               side_effect=lambda p: files.get(p, "")), \
+             mock.patch.object(nagisafetch, "is_chroot", return_value=False):
+            self.assertEqual(nagisafetch._build_prop_model(), "Redmi lapis")
+
+    def test_placeholder_only_falls_through(self):
+        # 只有占位值时宁可返回空，也别把 mgvi_64_armv82 当机型
+        files = {"/odm/etc/build.prop": "ro.product.odm.model=mgvi_64_armv82\n"}
+        with mock.patch.object(nagisafetch, "read_file",
+                               side_effect=lambda p: files.get(p, "")), \
+             mock.patch.object(nagisafetch, "is_chroot", return_value=False):
+            self.assertEqual(nagisafetch._build_prop_model(), "")
+
+
 class FormatTempsTest(unittest.TestCase):
     ZONES = [("soc_max", 66.0), ("battery", 38.6), ("cpu", 61.2)]
 
@@ -155,6 +183,22 @@ class FormatTempsTest(unittest.TestCase):
             self.assertEqual(
                 nagisafetch._format_temps([("cpu", 50.0), ("cpu", 55.0)]),
                 "cpu: 55°C")
+
+    def test_all_keeps_only_key_zones_top3(self):
+        # 逐核 zone 一大堆，全列出来会被截断；只留关键类别、最多 3 个
+        zones = [("cpu-big-core3-1", 64.0), ("soc_max", 64.0),
+                 ("cpu-big-core3-2", 63.0), ("gpu", 60.0),
+                 ("charger", 45.0), ("wifi", 40.0), ("battery", 38.0)]
+        with mock.patch.object(nagisafetch, "_TEMP_SHOW_ALL", True):
+            self.assertEqual(nagisafetch._format_temps(zones),
+                             "cpu-big-core3-1: 64°C, soc_max: 64°C, "
+                             "cpu-big-core3-2: 63°C")
+
+    def test_all_without_key_zones_falls_back(self):
+        with mock.patch.object(nagisafetch, "_TEMP_SHOW_ALL", True):
+            self.assertEqual(
+                nagisafetch._format_temps([("charger", 45.0), ("wifi", 40.0)]),
+                "charger: 45°C, wifi: 40°C")
 
     def test_empty(self):
         self.assertIsNone(nagisafetch._format_temps([]))

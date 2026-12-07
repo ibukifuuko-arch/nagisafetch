@@ -1598,6 +1598,10 @@ def f_kernel():
             return k, None
     return platform.release(), None
 
+# build.prop 里的 MTK 平台占位值，不是真机型/品牌
+_BUILD_PROP_PLACEHOLDERS = {"alps", "mgvi_64_armv82", "mt6878"}
+
+
 def _build_prop_model():
     """从 build.prop 文件里找机型，返回 '品牌 机型' / '机型' / 空串。
 
@@ -1616,7 +1620,13 @@ def _build_prop_model():
                 if not line or line.startswith("#") or "=" not in line:
                     continue
                 k, v = line.split("=", 1)
-                props.setdefault(k.strip(), v.strip())
+                k, v = k.strip(), v.strip()
+                # 同名 key 会出现两次：前面是 MTK 平台占位（alps /
+                # mgvi_64_armv82），真值在后面，所以要覆盖、不能 setdefault；
+                # 占位值本身跳过，免得把别的文件里读到的真值冲掉。
+                if v.lower() in _BUILD_PROP_PLACEHOLDERS:
+                    continue
+                props[k] = v
         model = (props.get("ro.product.model")
                  or props.get("ro.product.vendor.model")
                  or props.get("ro.product.odm.model"))
@@ -1952,6 +1962,13 @@ def _unescape_mount(path):
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), path)
 
 
+# Android 的系统分区挂载点（apex、动态分区），对 Disk 字段来说都是伪挂载
+_ANDROID_PSEUDO_MOUNTS = {"/apex", "/system", "/vendor", "/product", "/odm",
+                          "/system_ext", "/vendor_dlkm", "/system_dlkm",
+                          "/odm_dlkm"}
+_ANDROID_PSEUDO_PREFIXES = tuple(m + "/" for m in _ANDROID_PSEUDO_MOUNTS)
+
+
 def real_mounts():
     """真实分区挂载点，/ 排第一，其余按路径字母序。同一设备只留一处。"""
     found = {}
@@ -1961,6 +1978,10 @@ def real_mounts():
             continue
         dev, mnt, fstype = parts[0], _unescape_mount(parts[1]), parts[2]
         if fstype not in REAL_FS:
+            continue
+        # Android 的 apex 和动态分区各是独立的 dm 设备，st_dev 去重挡不住，
+        # -c all 能刷出几十行系统分区，不是用户关心的盘，一律滤掉
+        if mnt in _ANDROID_PSEUDO_MOUNTS or mnt.startswith(_ANDROID_PSEUDO_PREFIXES):
             continue
         # ZFS 的设备名是 pool/dataset，不走 /dev/；其余必须是块设备
         if fstype != "zfs" and not dev.startswith("/dev/"):
@@ -2001,6 +2022,22 @@ def f_disk():
         rows = [_safe_disk_line(os.environ.get("HOME", "/"), "~")]
     else:
         mounts = real_mounts()
+        if "/" not in mounts:
+            # chroot 的 / 是 bind mount，dev 不是 /dev/ 开头，real_mounts 认不出。
+            # 同一设备已有挂载点在列表里（如 /opt 和 / 同在 dm-55 上）就不补，
+            # 免得两行一模一样的盘；没有才把 / 补回来。
+            try:
+                root_dev = os.stat("/").st_dev
+                same = False
+                for m in mounts:
+                    try:
+                        same = same or os.stat(m).st_dev == root_dev
+                    except OSError:
+                        continue
+                if not same:
+                    mounts = ["/"] + mounts
+            except OSError:
+                pass
         if not _DISK_SHOW_ALL:
             mounts = [m for m in mounts if m in ("/", "/home")]
         if not mounts:
@@ -2371,7 +2408,7 @@ _TEMP_SHOW_ALL = False
 
 def _format_temps(zones):
     """zones 是 [(label, 摄氏度), ...]。默认只取最高温；
-    -c all 时同名 zone 只留最高温、整体降序，最多列 5 个。"""
+    -c all 时只列 soc/cpu/gpu/battery 这几类关键 zone，降序最多 3 个。"""
     if not zones:
         return None
     if not _TEMP_SHOW_ALL:
@@ -2381,7 +2418,13 @@ def _format_temps(zones):
     for label, v in zones:
         if label not in best or v > best[label]:
             best[label] = v
-    top = sorted(best.items(), key=lambda kv: kv[1], reverse=True)[:5]
+    # zone 名各家不一（cpu-big-core3-1、soc_max、…），逐核的 zone 一堆，
+    # 全列出来会被行宽截断。只留 soc / cpu / gpu / battery 这几类关键的，
+    # 按温度取前 3；一个都不沾边就退回全部 zone，别为了筛选把字段弄空。
+    key = {k: v for k, v in best.items()
+           if any(s in k.lower() for s in ("soc", "cpu", "gpu", "battery"))}
+    pool = key or best
+    top = sorted(pool.items(), key=lambda kv: kv[1], reverse=True)[:3]
     return ", ".join(f"{label}: {v:.0f}°C" for label, v in top)
 
 
