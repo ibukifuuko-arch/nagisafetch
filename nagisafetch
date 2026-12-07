@@ -247,6 +247,20 @@ def is_termux():
     )
     return any("com.termux" in s for s in signals) or bool(os.environ.get("TERMUX_VERSION"))
 
+def is_android():
+    """Android 环境（含 chroot / proot，不只是 Termux）：/system/build.prop 在即算。
+    普通 Linux 开发板也有 device-tree，所以不拿它当 Android 证据。"""
+    return os.path.exists("/system/build.prop")
+
+
+def is_chroot():
+    """chroot 里 PID 1 的根和自己的根不是同一个。"""
+    try:
+        return os.readlink("/proc/1/root") != os.readlink("/proc/self/root")
+    except Exception:
+        return False
+
+
 def getprop(key):
     """读 Android 系统属性（getprop），失败返回空串。"""
     for exe in ("/system/bin/getprop", "getprop"):
@@ -1584,6 +1598,35 @@ def f_kernel():
             return k, None
     return platform.release(), None
 
+def _build_prop_model():
+    """从 build.prop 文件里找机型，返回 '品牌 机型' / '机型' / 空串。
+
+    getprop 在 chroot 里连不上属性服务，只能读文件；/system、/vendor 的
+    build.prop 常常没有 ro.product.model，真值多在 product / odm 分区里。
+    chroot 时再透过 /proc/1/root 看宿主的根文件系统。
+    """
+    roots = ["", "/proc/1/root"] if is_chroot() else [""]
+    for root in roots:
+        props = {}
+        for p in ("/product/etc/build.prop", "/odm/etc/build.prop",
+                  "/vendor/build.prop", "/system/build.prop",
+                  "/system_ext/etc/build.prop"):
+            for line in read_file(root + p).splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                props.setdefault(k.strip(), v.strip())
+        model = (props.get("ro.product.model")
+                 or props.get("ro.product.vendor.model")
+                 or props.get("ro.product.odm.model"))
+        if model:
+            brand = (props.get("ro.product.brand")
+                     or props.get("ro.product.vendor.brand"))
+            return f"{brand} {model}" if brand else model
+    return ""
+
+
 def f_host():
     if is_termux():
         model = getprop("ro.product.model")
@@ -1593,6 +1636,19 @@ def f_host():
         if model:
             return model, None
         return platform.node(), None
+    if is_android():
+        # chroot / proot 里 getprop 多半返回空，顺序往下退：build.prop 文件、
+        # device-tree 的 SoC 名，都比 hostname 的 "linux" 强。
+        model = getprop("ro.product.model")
+        if model:
+            brand = getprop("ro.product.brand")
+            return (f"{brand} {model}" if brand else model), None
+        found = _build_prop_model()
+        if found:
+            return found, None
+        dt = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+        if dt:
+            return dt, None
     for p in ("/sys/class/dmi/id/product_name", "/sys/class/dmi/id/board_name"):
         v = read_file(p)
         if v:
@@ -1645,6 +1701,67 @@ def f_term():
     term = os.environ.get("TERM", "")
     return (term if term and term != "unknown" else None), None
 
+# ARM64 的 cpuinfo 没有 model name，只有 implementer / part 编号。
+# 只收录 ARM 官方核（implementer 0x41）里常见的 part 编号。
+_ARM_PART_NAMES = {
+    0xD03: "Cortex-A53", 0xD04: "Cortex-A35", 0xD05: "Cortex-A55",
+    0xD07: "Cortex-A57", 0xD08: "Cortex-A72", 0xD09: "Cortex-A73",
+    0xD0A: "Cortex-A75", 0xD0B: "Cortex-A76", 0xD0C: "Neoverse N1",
+    0xD0D: "Cortex-A77", 0xD41: "Cortex-A78", 0xD44: "Cortex-X1",
+    0xD46: "Cortex-A510", 0xD47: "Cortex-A710", 0xD48: "Cortex-X2",
+    0xD49: "Neoverse N2",
+}
+
+
+def _arm_cpu_model(cpuinfo, soc, freq_of):
+    """把 ARM64 cpuinfo 拼成 'MT6878 (4×Cortex-A78@2.6GHz + 4×Cortex-A55@2.0GHz)'。
+
+    freq_of(cpu 序号) 返回该核最高频率（GHz），读不到返回 None。
+    认不出的 part 直接跳过；一个簇都拼不出返回空串。
+    """
+    sections = []  # [(implementer, part), ...]，按 processor 出现顺序
+    impl = part = None
+
+    def _flush():
+        if impl is not None or part is not None:
+            sections.append((impl, part))
+
+    for line in cpuinfo.splitlines():
+        if line.startswith("processor"):
+            _flush()
+            impl = part = None
+        elif line.startswith("CPU implementer"):
+            impl = line.split(":", 1)[1].strip()
+        elif line.startswith("CPU part"):
+            part = line.split(":", 1)[1].strip()
+    _flush()
+
+    clusters = {}  # part 值 -> [核数, 最高频]
+    for i, (im, pa) in enumerate(sections):
+        if im != "0x41" or not pa:
+            continue
+        try:
+            pv = int(pa, 16)
+        except ValueError:
+            continue
+        if pv not in _ARM_PART_NAMES:
+            continue
+        c = clusters.setdefault(pv, [0, None])
+        c[0] += 1
+        f = freq_of(i)
+        if f is not None:
+            c[1] = f if c[1] is None else max(c[1], f)
+    if not clusters:
+        return ""
+    # 大核在前：先按频率降序；没频率时按 part 编号（A7x 的编号大于 A5x）
+    ordered = sorted(clusters.items(), key=lambda kv: (kv[1][1] or 0, kv[0]),
+                     reverse=True)
+    detail = " + ".join(
+        f"{n}×{_ARM_PART_NAMES[pv]}" + (f"@{f:.1f}GHz" if f else "")
+        for pv, (n, f) in ordered)
+    return f"{soc} ({detail})" if soc else detail
+
+
 def f_cpu():
     """线程数用 os.cpu_count()；物理核数从 cpuinfo 的 physical id+core id 去重。
     Android cpuinfo 通常没有这两项、也没有 model name，fallback 到 Hardware/Processor。
@@ -1661,6 +1778,22 @@ def f_cpu():
             if line.startswith(("Hardware", "Processor", "CPU model")):
                 model = line.split(":", 1)[1].strip()
                 break
+    # ARM64 且 cpuinfo 只有 part 编号：按核型 + 频率拼，比光秃秃的 aarch64 强
+    if not model and "CPU part" in cpuinfo:
+        soc = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+        if not soc and is_termux():
+            soc = getprop("ro.hardware")
+
+        def _freq_of(i):
+            v = read_file(f"/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq")
+            try:
+                return int(v) / 1e6
+            except (TypeError, ValueError):
+                return None
+
+        composed = _arm_cpu_model(cpuinfo, soc, _freq_of)
+        if composed:
+            return composed, None
     if not model and is_termux():
         model = getprop("ro.hardware") or None
 
@@ -1699,13 +1832,35 @@ _GPU_SHOW_ALL = False
 # 同理：默认只报 / 和 /home，-c all 才铺开所有分区
 _DISK_SHOW_ALL = False
 
+def _gpu_mobile():
+    """Android/ARM 的 GPU：没有 lspci，走 sysfs。
+    Mali 看 mali0 的 gpuinfo（第一个词就是型号，如 Mali-G615）；
+    Adreno 看 kgsl 的 gpu_model。都读不到返回 None。"""
+    info = read_file("/sys/class/misc/mali0/device/gpuinfo")
+    if info:
+        name = info.split()[0]
+        if name.startswith("Mali"):
+            return name
+    name = read_file("/sys/class/kgsl/kgsl-3d0/gpu_model")
+    if name:
+        return re.sub(r"\s+", " ", name).strip()
+    info = read_file("/sys/kernel/gpu/gpu_model")
+    if info:
+        name = info.split()[0]
+        if name.startswith("Mali"):
+            return name
+        if "adreno" in info.lower():
+            return re.sub(r"\s+", " ", info).strip()
+    return None
+
+
 def f_gpu():
     if not shutil.which("lspci"):
-        return None, None
+        return _gpu_mobile(), None
     out = run(["lspci"])
     matches = [l for l in out.splitlines() if re.search(r"vga|3d|display", l, re.I)]
     if not matches:
-        return None, None
+        return _gpu_mobile(), None
 
     def _short(line):
         name = re.sub(r"^.*?: ", "", line).split(" (")[0]
@@ -2210,20 +2365,37 @@ def f_swap():
     pct = used / total * 100
     return f"{human_bytes(used)} / {human_bytes(total)} ({pct:.0f}%)", pct
 
+# 同理：默认只报最高温的 zone，-c all 才列关键的几个
+_TEMP_SHOW_ALL = False
+
+
+def _format_temps(zones):
+    """zones 是 [(label, 摄氏度), ...]。默认只取最高温；
+    -c all 时同名 zone 只留最高温、整体降序，最多列 5 个。"""
+    if not zones:
+        return None
+    if not _TEMP_SHOW_ALL:
+        label, v = max(zones, key=lambda z: z[1])
+        return f"{label}: {v:.0f}°C"
+    best = {}
+    for label, v in zones:
+        if label not in best or v > best[label]:
+            best[label] = v
+    top = sorted(best.items(), key=lambda kv: kv[1], reverse=True)[:5]
+    return ", ".join(f"{label}: {v:.0f}°C" for label, v in top)
+
+
 def f_temp():
-    """CPU 温度：遍历 thermal zone，取温度最高的那个。"""
-    best = None
+    """温度：遍历 thermal zone。默认报最高的那个，-c all 列关键 zone。"""
+    zones = []
     for p in sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp")):
         try:
             v = int(read_file(str(p))) / 1000
             label = read_file(str(p.parent / "type")) or "thermal"
-            if best is None or v > best[1]:
-                best = (label, v)
+            zones.append((label, v))
         except Exception:
             continue
-    if best is None:
-        return None, None
-    return f"{best[0]}: {best[1]:.0f}°C", None
+    return _format_temps(zones), None
 
 def f_de():
     """桌面环境：优先 XDG_CURRENT_DESKTOP（图形会话里最准），
@@ -2767,12 +2939,12 @@ def main():
             print(f"{name:<14} {w} cols")
         return
 
-    global _GPU_SHOW_ALL, _DISK_SHOW_ALL
+    global _GPU_SHOW_ALL, _DISK_SHOW_ALL, _TEMP_SHOW_ALL
     cfg = load_config(args.config)
     # all 专属的展开（全部 GPU / 全部磁盘）不能只认 "-c all" 这四个字：
     # JSON 配置写得和 all 预设等价时也要触发——groups 等于 ALL_GROUPS，
     # 或 fields 盖满全部 31 个字段。default / minimal / sora 仍是 False。
-    _GPU_SHOW_ALL = _DISK_SHOW_ALL = (
+    _GPU_SHOW_ALL = _DISK_SHOW_ALL = _TEMP_SHOW_ALL = (
         cfg.get("_preset") == "all"
         or cfg.get("groups") == ALL_GROUPS
         or set(cfg.get("fields") or ()) >= set(FIELDS)
