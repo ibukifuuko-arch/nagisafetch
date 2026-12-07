@@ -166,6 +166,37 @@ class BuildPropModelTest(unittest.TestCase):
             self.assertEqual(nagisafetch._build_prop_model(), "")
 
 
+class KernelTest(unittest.TestCase):
+    """内核版本读 /proc/version，不依赖 is_termux() 是否判对。"""
+
+    VERSION = ("Linux version 6.1.138-android14-11-gabc123 "
+               "(builder@host) (clang 17) #1 SMP PREEMPT\n")
+
+    def test_proc_version_without_termux(self):
+        # is_termux() 没判出来时旧代码会落到 platform.release() 显示 "16"
+        with mock.patch.object(nagisafetch, "read_file",
+                               side_effect=lambda p: self.VERSION
+                               if p == "/proc/version" else ""), \
+             mock.patch.object(nagisafetch, "is_termux", return_value=False):
+            self.assertEqual(nagisafetch.f_kernel(),
+                             ("6.1.138-android14-11-gabc123", None))
+
+    def test_uname_fallback_when_proc_version_blocked(self):
+        # 个别 ROM 对 app 收紧 /proc；uname -r 走系统调用，不依赖 /proc
+        with mock.patch.object(nagisafetch, "read_file", return_value=""), \
+             mock.patch.object(nagisafetch, "run",
+                               return_value="6.1.138-android14-11"):
+            self.assertEqual(nagisafetch.f_kernel(),
+                             ("6.1.138-android14-11", None))
+
+    def test_fallback_to_platform_release(self):
+        with mock.patch.object(nagisafetch, "read_file", return_value=""), \
+             mock.patch.object(nagisafetch, "run", return_value=""), \
+             mock.patch.object(nagisafetch.platform, "release",
+                               return_value="6.18.65-1-lts"):
+            self.assertEqual(nagisafetch.f_kernel(), ("6.18.65-1-lts", None))
+
+
 class FormatTempsTest(unittest.TestCase):
     ZONES = [("soc_max", 66.0), ("battery", 38.6), ("cpu", 61.2)]
 

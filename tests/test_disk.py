@@ -6,6 +6,7 @@
 
 import importlib.machinery
 import importlib.util
+import os
 import pathlib
 import types
 import unittest
@@ -53,7 +54,8 @@ def fake_statvfs(path):
 class DiskTest(unittest.TestCase):
     def setUp(self):
         nagisafetch._DISK_SHOW_ALL = False
-        fake_os = types.SimpleNamespace(stat=fake_stat, statvfs=fake_statvfs)
+        fake_os = types.SimpleNamespace(stat=fake_stat, statvfs=fake_statvfs,
+                                        path=os.path, readlink=os.readlink)
         self._patches = [
             mock.patch.object(nagisafetch, "os", fake_os),
             mock.patch.object(nagisafetch, "read_file",
@@ -133,7 +135,8 @@ class DiskFallbackTest(unittest.TestCase):
     """没有真实块设备时（容器里 overlay 当根）不能把字段整个丢掉。"""
 
     def test_falls_back_to_slash(self):
-        fake_os = types.SimpleNamespace(stat=fake_stat, statvfs=fake_statvfs)
+        fake_os = types.SimpleNamespace(stat=fake_stat, statvfs=fake_statvfs,
+                                        path=os.path, readlink=os.readlink)
         with mock.patch.object(nagisafetch, "os", fake_os), \
              mock.patch.object(nagisafetch, "read_file",
                                side_effect=lambda p: "overlay / overlay rw 0 0\n"), \
@@ -152,16 +155,21 @@ ANDROID_MOUNTS = """\
 /dev/block/dm-14 /product ext4 ro 0 0
 /dev/block/dm-55 /opt f2fs rw 0 0
 /dev/block/dm-56 /data f2fs rw 0 0
+/dev/block/dm-60 /data/local/linux/ubuntu ext4 rw 0 0
+/dev/block/dm-61 /data/local/linux/ubuntu/home ext4 rw 0 0
 """
 
 ANDROID_DEV = {"/apex/com.android.runtime": 10, "/apex/com.android.media": 11,
                "/system": 12, "/vendor": 13, "/product": 14,
-               "/opt": 55, "/data": 56, "/": 55}
+               "/opt": 55, "/data": 56, "/": 55,
+               "/data/local/linux/ubuntu": 60,
+               "/data/local/linux/ubuntu/home": 61}
 ANDROID_SIZE = {"/opt": 200, "/data": 100, "/": 200}
 
 
 class AndroidMountsTest(unittest.TestCase):
-    def _run(self, dev, show_all):
+    def _run(self, dev, show_all, mounts_text=ANDROID_MOUNTS,
+             android=True, chroot=False):
         def stat(path):
             if path not in dev:
                 raise OSError(2, "No such file or directory")
@@ -173,11 +181,14 @@ class AndroidMountsTest(unittest.TestCase):
                                          f_bfree=blocks // 2,
                                          f_bavail=blocks // 2)
 
-        fake_os = types.SimpleNamespace(stat=stat, statvfs=statvfs)
+        fake_os = types.SimpleNamespace(stat=stat, statvfs=statvfs,
+                                        path=os.path, readlink=os.readlink)
         with mock.patch.object(nagisafetch, "os", fake_os), \
              mock.patch.object(nagisafetch, "read_file",
-                               side_effect=lambda p: ANDROID_MOUNTS), \
+                               side_effect=lambda p: mounts_text), \
              mock.patch.object(nagisafetch, "is_termux", return_value=False), \
+             mock.patch.object(nagisafetch, "is_android", return_value=android), \
+             mock.patch.object(nagisafetch, "is_chroot", return_value=chroot), \
              mock.patch.object(nagisafetch, "_DISK_SHOW_ALL", show_all):
             mounts = nagisafetch.real_mounts()
             rows, _ = nagisafetch.f_disk()
@@ -194,12 +205,81 @@ class AndroidMountsTest(unittest.TestCase):
                          ["Disk (/data)", "Disk (/opt)"])
 
     def test_root_filled_when_on_other_device(self):
-        # / 的设备和列表里任何挂载点都不同 → 把 / 补回来并排第一
+        # chroot 里 / 的设备和列表里任何挂载点都不同 → 把 / 补回来并排第一
         dev = dict(ANDROID_DEV)
         dev["/"] = 99
-        _, rows = self._run(dev, show_all=True)
+        _, rows = self._run(dev, show_all=True, chroot=True)
         self.assertEqual([r[0] for r in rows],
                          ["Disk (/)", "Disk (/data)", "Disk (/opt)"])
+
+    def test_host_root_partition_dropped(self):
+        # 宿主 Android 的 / 是只读系统分区（常年 100%），去掉，只看 /data
+        mounts_text = ("/dev/block/dm-1 / ext4 ro 0 0\n"
+                       "/dev/block/dm-56 /data f2fs rw 0 0\n")
+        dev = {"/": 1, "/data": 56}
+        _, rows = self._run(dev, show_all=True, mounts_text=mounts_text,
+                            android=True, chroot=False)
+        self.assertEqual([r[0] for r in rows], ["Disk (/data)"])
+
+
+class AndroidPseudoTest(unittest.TestCase):
+    """apex 的三种藏身之处都要认得出，真目录不能误伤。"""
+
+    def test_apex_variants(self):
+        pseudo = nagisafetch._is_android_pseudo
+        for mnt in ("/apex/com.android.runtime",
+                    "/bootstrap-apex/com.android.i18n",
+                    "/data/local/linux/ubuntu/apex/com.android.adbd",
+                    "/data/local/linux/ubuntu/apex",
+                    "/system", "/vendor/etc", "/product", "/odm_dlkm"):
+            self.assertTrue(pseudo(mnt), mnt)
+
+    def test_real_dirs_untouched(self):
+        pseudo = nagisafetch._is_android_pseudo
+        for mnt in ("/", "/home", "/data", "/opt",
+                    "/data/apexdata", "/mnt/apex2"):
+            self.assertFalse(pseudo(mnt), mnt)
+
+    def test_chroot_rootfs_filtered(self):
+        # 宿主视角下 chroot 的根和它内部的挂载是别的系统的盘
+        is_rootfs = nagisafetch._is_chroot_rootfs
+        for mnt in ("/data/local/linux", "/data/local/linux/ubuntu",
+                    "/data/local/linux/ubuntu/home",
+                    "/data/local/chroot/debian"):
+            self.assertTrue(is_rootfs(mnt), mnt)
+        for mnt in ("/data", "/data/local", "/data/linux",
+                    "/data/local/linux2", "/opt"):
+            self.assertFalse(is_rootfs(mnt), mnt)
+
+
+class TermuxDiskTest(unittest.TestCase):
+    """Termux 分支看 /data；/data 读不到退回 $HOME。"""
+
+    HOME = "/data/data/com.termux/files/home"
+
+    def _run(self, broken=()):
+        def statvfs(path):
+            if path in broken:
+                raise OSError(13, "Permission denied")
+            blocks = 100 * 1000
+            return types.SimpleNamespace(f_blocks=blocks, f_frsize=1024,
+                                         f_bfree=blocks // 2,
+                                         f_bavail=blocks // 2)
+
+        fake_os = types.SimpleNamespace(
+            statvfs=statvfs, environ={"HOME": self.HOME})
+        with mock.patch.object(nagisafetch, "os", fake_os), \
+             mock.patch.object(nagisafetch, "is_termux", return_value=True):
+            rows, _ = nagisafetch.f_disk()
+        return rows
+
+    def test_shows_data_partition(self):
+        rows = self._run()
+        self.assertEqual([r[0] for r in rows], ["Disk (/data)"])
+
+    def test_falls_back_to_home(self):
+        rows = self._run(broken=("/data",))
+        self.assertEqual([r[0] for r in rows], ["Disk (~)"])
 
 
 if __name__ == "__main__":

@@ -1586,16 +1586,18 @@ def f_os():
     return (pretty or platform.system()) + f" ({platform.machine()})", None
 
 def f_kernel():
-    if is_termux():
-        # Android 的 platform.release() 会返回 Android 大版本号（这里是 16），
-        # 真正的 Linux 内核版本要读 /proc/version 或 uname -r。
-        v = read_file("/proc/version")
-        m = re.search(r"Linux version\s+(\S+)", v)
-        if m:
-            return m.group(1), None
-        k = run(["uname", "-r"])
-        if k:
-            return k, None
+    # 先读 /proc/version，不挂在 is_termux() 上：Android 的
+    # platform.release() 返回的是 Android 大版本号（16），不是内核版本；
+    # Termux / chroot / 普通 Linux 这条路都通。/proc/version 读不到
+    # （个别 ROM 对 app 收紧了 /proc）就退到 uname -r，它走系统调用，
+    # 不依赖 /proc；再不行才落回 platform.release()（Windows 走这里）。
+    v = read_file("/proc/version")
+    m = re.search(r"Linux version\s+(\S+)", v)
+    if m:
+        return m.group(1), None
+    k = run(["uname", "-r"])
+    if k:
+        return k, None
     return platform.release(), None
 
 # build.prop 里的 MTK 平台占位值，不是真机型/品牌
@@ -1969,6 +1971,28 @@ _ANDROID_PSEUDO_MOUNTS = {"/apex", "/system", "/vendor", "/product", "/odm",
 _ANDROID_PSEUDO_PREFIXES = tuple(m + "/" for m in _ANDROID_PSEUDO_MOUNTS)
 
 
+def _is_android_pseudo(mnt):
+    """Android 伪挂载判断。apex 不只挂在 /apex 下：还有 /bootstrap-apex，
+    chroot 的 apex 从宿主看是 /data/local/linux/ubuntu/apex/…，
+    所以按路径段认（段名恰好是 apex / bootstrap-apex）。
+    不能用 "apex" 子串匹配——"/apex/" 不是 "/bootstrap-apex/" 的子串，
+    而裸 "apex" 又会误伤 /data/apexdata 这种真目录。"""
+    segs = mnt.split("/")
+    if "apex" in segs or "bootstrap-apex" in segs:
+        return True
+    return mnt in _ANDROID_PSEUDO_MOUNTS or mnt.startswith(_ANDROID_PSEUDO_PREFIXES)
+
+
+# 宿主上装 chroot 发行版的常见位置。从宿主视角看，那是另一个系统的
+# 根目录，挂在那里和它下面的真实文件系统都不该算作宿主的盘；
+# 在 chroot 内部跑时挂载表里是 /、/proc 这些路径，不受影响。
+_CHROOT_ROOTS = ("/data/local/linux", "/data/local/chroot")
+
+
+def _is_chroot_rootfs(mnt):
+    return any(mnt == p or mnt.startswith(p + "/") for p in _CHROOT_ROOTS)
+
+
 def real_mounts():
     """真实分区挂载点，/ 排第一，其余按路径字母序。同一设备只留一处。"""
     found = {}
@@ -1981,7 +2005,10 @@ def real_mounts():
             continue
         # Android 的 apex 和动态分区各是独立的 dm 设备，st_dev 去重挡不住，
         # -c all 能刷出几十行系统分区，不是用户关心的盘，一律滤掉
-        if mnt in _ANDROID_PSEUDO_MOUNTS or mnt.startswith(_ANDROID_PSEUDO_PREFIXES):
+        if _is_android_pseudo(mnt):
+            continue
+        # chroot 发行版的根和它内部的挂载同理，是别的系统的盘
+        if _is_chroot_rootfs(mnt):
             continue
         # ZFS 的设备名是 pool/dataset，不走 /dev/；其余必须是块设备
         if fstype != "zfs" and not dev.startswith("/dev/"):
@@ -2018,8 +2045,11 @@ def f_disk():
     抛异常，一个分区读不到不该把整个 Disk 字段拖没。
     """
     if is_termux():
-        # Termux: / 是只读系统分区，改用 $HOME（真正的用户数据分区）
-        rows = [_safe_disk_line(os.environ.get("HOME", "/"), "~")]
+        # Termux 的 / 是只读 bootstrap 分区，常年 100%，没信息量；
+        # /data 才是用户分区。/data 读不到才退回 $HOME（同一分区，数字一样）。
+        row = _safe_disk_line("/data", "/data") or \
+            _safe_disk_line(os.environ.get("HOME", "/"), "~")
+        rows = [row] if row else []
     else:
         mounts = real_mounts()
         if "/" not in mounts:
@@ -2038,8 +2068,14 @@ def f_disk():
                     mounts = ["/"] + mounts
             except OSError:
                 pass
+        android = is_android()
+        if android and not is_chroot():
+            # 宿主视角的 / 是只读系统分区，常年 100%，和 Termux 的 / 同理：
+            # 去掉，默认模式改看 /data。chroot 的 / 是用户 rootfs，不动。
+            mounts = [m for m in mounts if m != "/"]
         if not _DISK_SHOW_ALL:
-            mounts = [m for m in mounts if m in ("/", "/home")]
+            keep = ("/", "/home", "/data") if android else ("/", "/home")
+            mounts = [m for m in mounts if m in keep]
         if not mounts:
             # 容器里根是 overlay，一个真实块设备都找不到，至少别让字段消失
             mounts = ["/"]
