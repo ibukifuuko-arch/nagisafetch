@@ -28,7 +28,7 @@ Themes:
   Clannad: nagisa（浅粉单色） / dango（三色团子：抹茶绿·樱粉·米白，时间组豆沙红）
 """
 
-__version__ = "1.1.2"
+__version__ = "1.1.3"
 
 import argparse
 import base64
@@ -1508,10 +1508,10 @@ def kitty_image_escape(path, width=40, height=None, align="left"):
     # fastfetch: kitty-direct 通过文件路径让终端读取 PNG。
     b64 = base64.b64encode(str(p).encode("utf-8")).decode("ascii")
     head = f"\033_Ga=T,f=100,t=f,c={width}"
-    if height:
-        head += f",r={height}"
-    rows = max(1, round(width * ih / iw / 2))
-    return head + ";" + b64 + "\033\\", rows
+    # 明确占用行数，避免终端按不同的字符宽高比另算；不让图片移动光标。
+    rows = max(1, height or round(width * ih / iw / 2))
+    rows = min(rows, max(1, shutil.get_terminal_size().lines - 1))
+    return head + f",r={rows},C=1;" + b64 + "\033\\", rows
 
 def kitty_graphics_ok():
     """当前终端是否支持 kitty graphics 协议（决定 --logo-image 能否显示）。
@@ -2773,29 +2773,34 @@ def render(cfg, args, pal):
         text_w = max((visible_len(t) for t in text_lines), default=20)
         position = getattr(args, "logo_position", "auto")
         if position == "auto":
-            position = "top" if img_w + gap + text_w > cols else "left"
+            position = "top" if img_w + gap + text_w >= cols else "left"
         elif position == "left" and img_w + gap + 24 > cols:
             position = "top"  # 同字符 logo：并排塞不下就回退顶部，别整屏换行
 
-        if position == "top":
-            # kitty/sixel 在绘图层输出；按估算图片行高将文字放到图片下方。
-            img_rows = max(1, int(getattr(args, "_img_rows", 1)))
-            prefix = "\033[2J\033[3J\033[H" if args.clear_images else "\033[H"
-            out = prefix + img_seq
-            out += f"\033[{img_rows + 2};1H"
-            out += "\n".join((t if args.no_trim else trim_visible(t, cols)).rstrip()
-                             for t in text_lines)
-            return out
+        # 从当前行开始。下移光标到屏幕底部不会滚屏，所以先用换行预留
+        # 图像区域，再相对上移；画图后恢复原位，不回屏幕左上角。
+        img_rows = max(1, int(args._img_rows))
+        reserve = min(img_rows, max(0, shutil.get_terminal_size().lines - 1))
+        out = "\033[2J\033[3J\033[H" if args.clear_images else ""
+        out += "\r\033[2K" + "\r\n\033[2K" * reserve
+        if reserve:
+            out += f"\033[{reserve}A"
+        out += "\0337" + img_seq + "\0338"
 
-        text_col = img_w + gap
-        avail = max(1, cols - text_col - 1)
-        prefix = "\033[2J\033[3J\033[H" if args.clear_images else "\033[H"
-        out = prefix + img_seq + "\033[H"
+        top = position == "top"
+        if top:
+            out += "\r\n" * img_rows
+        offset = 0 if top else img_w + gap
+        avail = cols if top else max(1, cols - offset - 1)
         for i, t in enumerate(text_lines):
             if i:
-                out += "\033[1G\n"
-            tt = t if args.no_trim else trim_visible(t, avail)
-            out += f"\033[{text_col + 1}G" + tt.rstrip()
+                out += "\r\n"
+            # 左侧已画图的行只擦右边，避免清掉图片本身。
+            out += f"\033[{offset + 1}G\033[K"
+            out += (t if args.no_trim else trim_visible(t, avail)).rstrip()
+        if not top:
+            # print 自带最后一个换行，提示符应落在图文中较高的一侧下方。
+            out += "\r\n" * max(0, img_rows - max(1, len(text_lines)))
         return out
 
     # 四色 logo 是（字符行, 颜色层）成对的，其余 logo 没有颜色层

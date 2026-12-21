@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unicodedata
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 LOADER = importlib.machinery.SourceFileLoader("nagisafetch_module", str(ROOT / "nagisafetch"))
@@ -71,6 +72,51 @@ class WidthTests(unittest.TestCase):
     def test_trim_visible_keeps_short_cjk_intact(self):
         s = "\033[1m古河渚\033[0m"
         self.assertEqual(nagisafetch.trim_visible(s, 10), s)
+
+
+class ImageRenderCursorTests(unittest.TestCase):
+    def _args(self, position):
+        import argparse
+        return argparse.Namespace(
+            style="grouped", bars=False, no_trim=False, logo="off",
+            logo_position=position, _img_seq="\033_Ga=T,C=1;IMG\033\\",
+            _img_cols=8, _img_rows=2, title=None, clear_images=False,
+        )
+
+    def test_image_layout_erases_stale_line_content(self):
+        with mock.patch.object(nagisafetch, "build_lines", return_value=[
+            ("__GROUP__hardware", "hardware", None),
+            ("GPU", "new", None),
+            ("CPU Usage", "3%", None),
+        ]):
+            out = nagisafetch.render({}, self._args("left"), nagisafetch.Palette())
+        self.assertGreaterEqual(out.count("\033[2K"), 2)
+        self.assertNotIn("\033[2J", out)
+        self.assertIn(",C=1", out)
+
+    def test_relative_layout_at_bottom(self):
+        for width, offset in ((80, 11), (20, 1)):
+            with self.subTest(width=width), mock.patch.object(
+                    nagisafetch.shutil, 'get_terminal_size', return_value=os.terminal_size((width, 6))), \
+                    mock.patch.object(nagisafetch, 'build_lines', return_value=[
+                        ('GPU', 'new', None), ('CPU', '3%', None)]):
+                args = self._args('auto')
+                args._img_rows = 4
+                out = nagisafetch.render({}, args, nagisafetch.Palette())
+                self.assertNotIn('\033[H', out)
+                self.assertNotIn('\033[3J', out)
+                before, after = out.split(args._img_seq)
+                self.assertEqual(before.count('\n'), 4)
+                self.assertIn('\033[4A', before)
+                self.assertEqual(after.count(f'\033[{offset}G'), 2)
+                self.assertEqual(after.count('\n'), 5 if offset == 1 else 3)
+
+    def test_clear_images_remains_explicit(self):
+        args = self._args("top")
+        args.clear_images = True
+        with mock.patch.object(nagisafetch, "build_lines", return_value=[]):
+            out = nagisafetch.render({}, args, nagisafetch.Palette())
+        self.assertIn("\033[2J\033[3J\033[H", out)
 
 
 class TitleRenderTests(unittest.TestCase):
