@@ -28,7 +28,7 @@ Themes:
   Clannad: nagisa（浅粉单色） / dango（三色团子：抹茶绿·樱粉·米白，时间组豆沙红）
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 import argparse
 import base64

@@ -48,6 +48,22 @@
 
 Python 3.8 以上。
 
+### PyPI
+
+已发布到 PyPI，推荐使用 `pipx` 或 `uv` 安装：
+
+```bash
+pipx install nagisafetch
+# 或
+uv tool install nagisafetch
+```
+
+也可以直接使用 pip：
+
+```bash
+pip install nagisafetch
+```
+
 ### Linux / Termux
 
 跑一键脚本，自动装好并验证。**国内网络推荐 CNB 源**（GitHub 有时连不上）：

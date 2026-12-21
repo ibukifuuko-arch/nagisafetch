@@ -1,0 +1,15 @@
+# nagisafetch 台词池
+#
+# --theme nagisa / --theme dango 时，程序从下面挑一句放在标题底下。
+# 一行一句；# 开头是注释，空行忽略；同一天内多次运行取同一句，隔天换下一句。
+#
+# 查找顺序（第一个存在的文件生效）：
+#   1. $NAGISAFETCH_QUOTES 指定的路径
+#   2. ~/.config/nagisafetch/quotes.txt
+#   3. 仓库里的 examples/quotes.txt
+#
+# nagisafetch 本体不带任何原作文本，下面只是格式示例，换成你自己想看的句子就行。
+
+愿你的终端永远不缺颜色。
+今天也是适合 fetch 的一天。
+把喜欢的话写在这里。
