@@ -40,7 +40,7 @@ class LayoutMatrixTest(unittest.TestCase):
             )
 
     def test_no_overflow(self):
-        for preset in ("minimal", "default"):
+        for preset in ("minimal", "quick", "default"):
             for theme in ("arch", "nagisa", "sora"):
                 for position in ("auto", "left", "top"):
                     for cols in (40, 60, 80):

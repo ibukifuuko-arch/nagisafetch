@@ -28,7 +28,7 @@ Themes:
   Clannad: nagisa（浅粉单色） / dango（三色团子：抹茶绿·樱粉·米白，时间组豆沙红）
 """
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 import argparse
 import base64
@@ -2576,6 +2576,8 @@ SORA_GROUPS = {
 PRESETS = {
     "default": {"style": "grouped", "groups": DEFAULT_GROUPS},
     "minimal": {"style": "classic", "fields": ["os", "host", "kern", "wm", "cpu", "gpu", "mem", "up"]},
+    # 快速启动预设：只采集稳定且本地可得的基础字段，不扫 WM、不测 CPU 占用、不联网。
+    "quick": {"style": "classic", "fields": ["os", "kern", "cpu", "mem", "up"]},
     "all": {"style": "grouped", "groups": ALL_GROUPS},
     # 照 s0raLin/fastfetch-config 的四组配色布局（配 --theme sora 出四色效果）
     "sora": {"style": "grouped", "groups": SORA_GROUPS},
@@ -2677,11 +2679,15 @@ def build_lines(cfg, args, pal):
     rows = []
 
     global _cpu_sample
-    # CPU 占用率要两次读数：第一次尽量早取，第二次等轮到它时再读
+    # 只有布局确实包含 cpu_usage 时才采样；quick/--field 等轻量模式不应为
+    # 一个未显示的字段读取 /proc 两次。
     _cpu_sample = None
-    stat = _cpu_stat()
-    if stat:
-        _cpu_sample = stat + (time.monotonic(),)
+    wanted = set(fields if fields is not None else
+                 (key for group in groups.values() for key in group))
+    if "cpu_usage" in wanted:
+        stat = _cpu_stat()
+        if stat:
+            _cpu_sample = stat + (time.monotonic(),)
 
     if args.style == "classic":
         # fields 显式给了（哪怕全是无效名、过滤后为空）也不回默认预设：
@@ -2959,6 +2965,7 @@ def main():
             "  default   常用字段（默认）\n"
             "  all       全部已实现字段，检测不到的自动跳过\n"
             "  minimal   只留最核心几行\n"
+            "  quick     快速启动（不扫描 WM、不采集 CPU 占用）\n"
             "  sora      四组布局（硬件/软件/桌面/时间），配 --theme sora 出四色\n"
             f"\n主题: {' / '.join(THEMES)}\n"
             "\n示例:\n"

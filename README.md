@@ -37,7 +37,7 @@
 
 ## 它能干什么
 
-- 预设照着 fastfetch 做。`-c default|minimal|all|sora`，`-c all` 把所有字段都列出来。
+- 预设照着 fastfetch 做。`-c default|minimal|quick|all|sora`，`-c all` 把所有字段都列出来；`quick` 只采集基础字段，适合 Shell 启动。
 - 9 套主题。arch、nord、dracula、gruvbox、kanagawa、rose 是单色，sora 是分组四色，nagisa 是浅粉单色，dango 是三色团子（抹茶绿 / 樱粉 / 米白，时间组豆沙红）。
 - 自动检测发行版、WM 等，读不到就跳过这一项。
 - Termux 上也能跑。
@@ -131,6 +131,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 nagisafetch                      # 默认预设
 nagisafetch -c all               # 全部字段（检测不到的自动跳过）
 nagisafetch -c minimal           # 精简
+nagisafetch -c quick             # 快速启动（不扫描 WM、不采集 CPU 占用）
 nagisafetch -c sora --theme sora # 四色分组布局
 nagisafetch --theme rose         # 换主题色
 nagisafetch --bars on            # 内存/磁盘/CPU 在值后面追加进度条
