@@ -51,6 +51,18 @@ class ConfigFileTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr[-300:])
         self.assertIn("✦", out.stdout)
 
+
+    def test_invalid_config_types_exit_cleanly(self):
+        for config, message in (('{"fields": null}', "fields must be an array"),
+                                ('{"groups": ["cpu"]}', "groups must be an object"),
+                                ('{"style": "rainbow"}', "style must be grouped or classic"),
+                                ('{"groups": {"hardware": [1]} }', "groups.hardware must be an array")):
+            with self.subTest(config=config):
+                out = self._run(config)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn(message, out.stderr)
+                self.assertNotIn("Traceback", out.stderr)
+
     def test_broken_json_exits(self):
         out = self._run('{"fields": [')
         self.assertNotEqual(out.returncode, 0)

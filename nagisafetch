@@ -33,6 +33,7 @@ __version__ = "1.1.0"
 import argparse
 import base64
 import json
+import ipaddress
 import os
 import platform
 import re
@@ -1423,8 +1424,11 @@ def sixel_image_escape(path, width=40, px_per_col=10, px_per_row=20):
     """
     try:
         with open(os.path.expanduser(path), "rb") as fh:
-            data = fh.read()
+            # 先限制输入文件本身，避免超大文件在解码器拒绝前就被完整读入内存。
+            data = fh.read(20 * 1024 * 1024 + 1)
     except OSError:
+        return None, 0, 0
+    if len(data) > 20 * 1024 * 1024:
         return None, 0, 0
     dec = _png_decode(data)
     if dec is None:
@@ -1838,6 +1842,8 @@ def f_cpu():
         return f"{model} ({threads}t)", None
     return (model or platform.processor() or None), None
 
+OFFLINE = False
+
 # -c all 时才列出全部显卡；默认预设只取第一张，保持字段紧凑
 _GPU_SHOW_ALL = False
 
@@ -2212,7 +2218,9 @@ def _net_ifaces():
         # 2) UDP connect：内核按路由表选源地址，不发包、不需要 root/netlink
         ip = _udp_local_ip()
         if ip:
-            return [("wlan0", ip + "/24")]
+            # UDP 只能确定路由选择的源地址，不能证明接口名或网络前缀。
+            # 不要把未知信息伪装成 wlan0/24。
+            return [("", ip)]
 
         # 3) 兜底：解析 /proc/net/fib_trie（纯读文件，无 netlink）
         try:
@@ -2227,7 +2235,8 @@ def _net_ifaces():
                 if m:
                     ip = m.group(1)
                     if not ip.startswith("127.") and not any(ip == x[1].split("/")[0] for x in result):
-                        result.append(("wlan0", ip + "/32"))
+                        # fib_trie 的 /32 host LOCAL 也不是接口真实掩码。
+                        result.append(("", ip))
         except OSError:
             pass
         return result
@@ -2274,12 +2283,12 @@ def f_ip():
     for iface, cidr in _net_ifaces():
         if iface == "lo" or cidr.startswith("127."):
             continue  # 回环地址不算（Termux/toybox 的 ip -br 常把 lo 混进来）
-        ips.append(f"{iface}: {cidr}")
+        ips.append(f"{iface}: {cidr}" if iface else cidr)
     return (", ".join(ips) if ips else None), None
 
 def f_vpn():
     """单独的 VPN 虚拟网卡 IP（tun/wg/tailscale/zerotier/easytier）。"""
-    ips = [f"{iface}: {cidr}" for iface, cidr in _net_ifaces()
+    ips = [f"{iface}: {cidr}" if iface else cidr for iface, cidr in _net_ifaces()
            if (re.match(r"^(tun|tap|wg|tailscale|zerotier|zt|ppp|et_|easytier)",
                         iface, re.I)
                or cidr.startswith("10.144."))]  # EasyTier 默认网段兜底
@@ -2399,16 +2408,19 @@ def f_datetime():
     return (out or None), None
 
 def f_pubip():
-    """公网出口 IP：优先 HTTPS，失败退 HTTP（Termux 上 443 常被拒、80 可用）。
-    走 curl 而非 urllib，避免 Python 代理/证书差异。失败静默跳过。"""
-    if not shutil.which("curl"):
+    """公网出口 IP：仅在联网模式下访问 HTTPS 服务，失败静默跳过。"""
+    if OFFLINE or not shutil.which("curl"):
         return None, None
-    for url in ("https://api.ipify.org", "http://ipv4.icanhazip.com",
-                "http://ipecho.net/plain"):
-        out = run(["curl", "-fsSL", "--max-time", "4", url], timeout=6)
-        ip = (out or "").strip()
-        if re.match(r"^\d+\.\d+\.\d+\.\d+$", ip):
-            return ip, None
+    # 只保留 HTTPS，且每次请求使用短超时；-c all 不应因为网络问题卡很久。
+    for url in ("https://api.ipify.org", "https://ipv4.icanhazip.com"):
+        out = run(["curl", "-fsSL", "--connect-timeout", "1", "--max-time", "2", url], timeout=3)
+        raw = (out or "").strip()
+        try:
+            ip = ipaddress.ip_address(raw)
+        except ValueError:
+            continue
+        if ip.version == 4:
+            return str(ip), None
     return None, None
 
 def f_procs():
@@ -2762,7 +2774,8 @@ def render(cfg, args, pal):
         if position == "top":
             # kitty/sixel 在绘图层输出；按估算图片行高将文字放到图片下方。
             img_rows = max(1, int(getattr(args, "_img_rows", 1)))
-            out = "\033[2J\033[3J\033[H" + img_seq
+            prefix = "\033[2J\033[3J\033[H" if args.clear_images else "\033[H"
+            out = prefix + img_seq
             out += f"\033[{img_rows + 2};1H"
             out += "\n".join((t if args.no_trim else trim_visible(t, cols)).rstrip()
                              for t in text_lines)
@@ -2770,7 +2783,8 @@ def render(cfg, args, pal):
 
         text_col = img_w + gap
         avail = max(1, cols - text_col - 1)
-        out = "\033[2J\033[3J\033[H" + img_seq + "\033[H"
+        prefix = "\033[2J\033[3J\033[H" if args.clear_images else "\033[H"
+        out = prefix + img_seq + "\033[H"
         for i, t in enumerate(text_lines):
             if i:
                 out += "\033[1G\n"
@@ -2873,6 +2887,24 @@ def render(cfg, args, pal):
 # main
 # --------------------------------------------------------------------------
 
+def _validate_config(cfg):
+    """校验用户配置结构，避免合法 JSON 触发 Python TypeError/AttributeError。"""
+    if not isinstance(cfg, dict):
+        sys.exit(f"config error: root must be an object, got {type(cfg).__name__}")
+    if "style" in cfg and cfg["style"] not in ("grouped", "classic"):
+        sys.exit("config error: style must be grouped or classic")
+    if "fields" in cfg:
+        if not isinstance(cfg["fields"], list) or not all(isinstance(x, str) for x in cfg["fields"]):
+            sys.exit("config error: fields must be an array of strings")
+    if "groups" in cfg:
+        groups = cfg["groups"]
+        if not isinstance(groups, dict):
+            sys.exit(f"config error: groups must be an object, got {type(groups).__name__}")
+        for name, fields in groups.items():
+            if not isinstance(name, str) or not isinstance(fields, list) or not all(isinstance(x, str) for x in fields):
+                sys.exit(f"config error: groups.{name} must be an array of strings")
+    return cfg
+
 def load_config(path):
     """-c 既可接预设名，也可接 JSON 配置文件路径（同 fastfetch）。"""
     if path in PRESETS:
@@ -2887,7 +2919,11 @@ def load_config(path):
         if not p.exists():
             sys.exit(f"config not found: {path}")
         try:
-            cfg.update(json.loads(p.read_text(encoding="utf-8")))
+            loaded = json.loads(p.read_text(encoding="utf-8"))
+            _validate_config(loaded)
+            cfg.update(loaded)
+        except SystemExit:
+            raise
         except Exception as e:
             sys.exit(f"config error: {e}")
         if "fields" in cfg and "style" not in cfg:
@@ -2953,6 +2989,10 @@ def main():
                     help="auto 按终端宽度自适应（窄屏 logo 挪到顶部），left/top 强制")
     ap.add_argument("--no-color", action="store_true",
                     help="禁用 ANSI 颜色与图片 logo（管道、日志里用）")
+    ap.add_argument("--offline", action="store_true",
+                    help="禁止公网查询（例如 -c all 中的 Public IP）")
+    ap.add_argument("--clear-images", action="store_true",
+                    help="图片 logo 渲染前清除屏幕和滚动历史（默认不清除）")
     ap.add_argument("--style", choices=("grouped", "classic"), default=None,
                     help="排版风格；默认跟随预设")
     ap.add_argument("--bars", choices=("on", "off"), default="off",
@@ -2988,6 +3028,8 @@ def main():
     except Exception as e:
         print(f"default-args 读取失败，忽略: {e}", file=sys.stderr)
     args = ap.parse_args()
+    global OFFLINE
+    OFFLINE = args.offline
     # 显式给了 --logo（包括 --logo off）就以它为准：--logo 默认是 None，
     # 解析后非 None 说明它在命令行或 default-args 里出现过。只看命令行
     # 会漏掉 default-args 里的 --logo，--logo-image 照样生效并把字符

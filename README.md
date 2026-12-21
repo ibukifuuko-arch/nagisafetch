@@ -120,6 +120,8 @@ nagisafetch --theme rose         # 换主题色
 nagisafetch --bars on            # 内存/磁盘/CPU 在值后面追加进度条
 nagisafetch --field cpu mem gpu  # 只显示指定字段
 nagisafetch --logo off           # 不要 logo
+nagisafetch --offline            # 禁止 -c all 查询公网 IP
+nagisafetch --clear-images       # 图片 logo 前清屏（默认不清除终端历史）
 nagisafetch --list-fields        # 列出所有可用字段
 nagisafetch --list-logos         # 列出所有 logo 和各自的列宽
 nagisafetch --logo ubuntu-small  # 窄终端用的小号 logo
@@ -128,6 +130,8 @@ nagisafetch --logo ubuntu-small  # 窄终端用的小号 logo
 完整参数看 `nagisafetch --help`。
 
 哪个字段该出来却没出来，加 `NAGISAFETCH_DEBUG=1` 跑一次，字段函数抛的异常会打到 stderr。
+
+`-c all` 默认会通过 HTTPS 查询公网 IPv4；不希望联网时使用 `--offline`。图片 logo 默认不会清除终端滚动历史，只有显式传 `--clear-images` 才会清屏。
 
 ### 图片 logo（kitty / sixel）
 
