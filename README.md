@@ -6,29 +6,26 @@
 ![Zero dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)
 ![Linux / Termux / Windows](https://img.shields.io/badge/Platform-Linux%20%7C%20Termux%20%7C%20Windows-4B5563)
 
-查系统信息的小工具。纯 Python 标准库写的，一个依赖都不用装。Linux / Termux / Windows 三端共用同一份脚本，Windows 下自动切到原生适配层。
-
-## NagisaFetch for Android
-
-原生 Material Design 3 Android 客户端位于 [`android/`](android/)。它保留 NagisaFetch 的主题、立绘和台词约定，并提供动态设备信息、可选 Shizuku/Root 只读采样与前台自动重连。
-
-详见 [`android/README.md`](android/README.md)。
+查系统信息的小工具。想在终端里看，选命令行版；想在手机上看实时仪表盘，选 Android 应用。
 
 ## 版本线
 
-NagisaFetch 的命令行版和 Android 版是同一项目下的两条独立版本线，不强行共用一个版本号：
+两个版本独立发布。Termux 运行的是命令行版，和原生 Android 应用不是同一个安装包。
 
-| 产品 | 当前版本 | 工程目录 | 发布说明 |
-|---|---:|---|---|
-| NagisaFetch CLI | `1.1.3` | 仓库根目录 | Python 标准库命令行工具 |
-| Android 客户端 | `0.5.2` | [`android/`](android/) | 原生 Java、Android Views、Material Design 3 |
+| 产品 | 当前源码版本 | 发布标签示例 | 工程目录 |
+|---|---|---|---|
+| 命令行版（CLI） | `1.1.3` | `v1.1.3` | 仓库根目录 |
+| Android 应用 | `0.5.2` | `android-v0.5.2` | [`android/`](android/) |
 
-Android 版的版本号不会跟随 CLI 的 `1.1.x` 递增。发布 Android 版本时使用独立的版本标题和标签，例如 `NagisaFetch for Android 0.5.2` / `android-v0.5.2`，不要把它误写成 CLI 的 `v1.1.3`。这样 PyPI、命令行安装包和 Android APK 的更新记录就不会混在一起。
+## NagisaFetch for Android
 
-### NagisaFetch for Android
+原生 Material Design 3 应用，实时显示内存、电量和温度等信息。默认无需额外授权，也可选择 Shizuku 或 Root 读取更多硬件指标。
 
-Android 客户端提供动态设备信息、MD3 设置页、四套主题、用户自带立绘与台词、可选 Shizuku/Root 只读采样，以及已授权增强采样的前台自动重连。发行包不捆绑角色图片或台词，详细构建说明见 [`android/README.md`](android/README.md)。
+内置四套配色，立绘和台词由你自己添加。详见 [Android 使用与构建说明](android/README.md)。
 
+## 命令行版
+
+纯 Python 标准库写的，一个依赖都不用装。Linux / Termux / Windows 三端共用同一份脚本，Windows 下自动切到原生适配层。
 
 布局这套是从 [fastfetch](https://github.com/fastfetch-cli/fastfetch) 那儿学来的，`-c PRESET` 选预设，检测不到的字段直接跳过，不写死某个发行版或桌面环境。31 个字段、9 套主题、10 个 ASCII logo，也能贴一张 PNG 当 logo（kitty / sixel 两种图片协议）。
 
