@@ -1,0 +1,64 @@
+# https://docs.cnb.cool/zh/build/trigger-rule.html — dedicated branch and Android-only tags
+# https://docs.cnb.cool/zh/build/grammar.html#pipeline-ifmodify — new branches run once
+# https://docs.cnb.cool/zh/build/build-node.html and /zh/build/pipeline-cache.html
+"android/test":
+  push:
+    - name: android-preview
+      ifModify:
+        - ".cnb.yml"
+        - ".ci/android.sh"
+        - "android/*.gradle"
+        - "android/gradle.properties"
+        - "android/gradle/**"
+        - "android/app/*.gradle"
+        - "android/app/src/main/AndroidManifest.xml"
+        - "android/app/src/main/java/**"
+        - "android/app/src/main/kotlin/**"
+        - "android/app/src/main/res/**"
+        - "android/app/src/main/jniLibs/**"
+        - "android/app/src/main/assets/**"
+        - "!(android/app/src/main/assets/soc.json)"
+        - "android/app/src/debug/**"
+        - "android/app/src/release/**"
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      docker:
+        image: gradle:8.10.2-jdk17
+        volumes:
+          - /home/gradle/.gradle/caches/modules-2:copy-on-write
+      stages:
+        - name: Build unsigned Android preview
+          script: bash .ci/android.sh preview
+        # https://cnb.cool/cnb/plugins/market/-/git/raw/main/plugins/cnbcool/attachments/README.md
+        - name: Keep unsigned files on this commit for seven days
+          image: cnbcool/attachments:latest
+          settings:
+            type: UPLOAD
+            commit: $CNB_COMMIT
+            ttl: 7
+            attachments:
+              - NagisaFetch-preview-unsigned.apk
+              - NagisaFetch-preview-unsigned.apk.sha256
+"android-v*":
+  tag_push:
+    - name: android-release-candidate
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      docker:
+        image: gradle:8.10.2-jdk17
+        volumes:
+          - /home/gradle/.gradle/caches/modules-2:copy-on-write
+      stages:
+        - name: Build unsigned tagged Android candidate
+          script: bash .ci/android.sh candidate
+        - name: Attach to commit only (no public release)
+          image: cnbcool/attachments:latest
+          settings:
+            type: UPLOAD
+            commit: $CNB_COMMIT
+            ttl: 7
+            attachments:
+              - NagisaFetch-candidate-unsigned.apk
+              - NagisaFetch-candidate-unsigned.apk.sha256
