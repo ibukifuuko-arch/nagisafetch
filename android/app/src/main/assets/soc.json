@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 3,
+  "revision": 4,
   "models": {
     "APQ8028": "高通骁龙 400",
     "APQ8030AB": "高通骁龙 400",
@@ -481,6 +481,7 @@
     "S5E9925": "EXYNOS2200",
     "S5E9945": "EXYNOS2400",
     "S5P9845": "GS101",
+    "SAGIT": "MSM8998",
     "SAMSUNGEXYNOS1080": "EXYNOS1080",
     "SAMSUNGEXYNOS1280": "EXYNOS1280",
     "SAMSUNGEXYNOS1330": "EXYNOS1330",
