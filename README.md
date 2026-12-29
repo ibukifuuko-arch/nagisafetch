@@ -15,11 +15,13 @@
 | 产品 | 当前源码版本 | 发布标签示例 | 工程目录 |
 |---|---|---|---|
 | 命令行版（CLI） | `1.1.3` | `v1.1.3` | 仓库根目录 |
-| Android 应用 | `0.5.2` | `android-v0.5.2` | [`android/`](android/) |
+| Android 应用 | `0.6.0` | `android-v0.6.0` | [`android/`](android/) |
 
 ## NagisaFetch for Android
 
 原生 Material Design 3 应用，实时显示内存、电量和温度等信息。默认无需额外授权，也可选择 Shizuku 或 Root 读取更多硬件指标。
+
+[SoC 型号表](android/app/src/main/assets/soc.json) 随应用内置，断网也能识别。想补充新型号，可以在「设置 → 监测与权限 → SoC 识别库」手动检查更新。
 
 内置四套配色，立绘和台词由你自己添加。详见 [Android 使用与构建说明](android/README.md)。
 

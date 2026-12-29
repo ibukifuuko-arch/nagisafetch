@@ -43,12 +43,4 @@ final class Live {
         if(battery>=0 && battery<=20)return 4;
         return hour<6?3:hour<12?0:hour<18?1:hour<22?2:3;
     }
-    static String soc(String model,String hardware){
-        String raw=(model+" "+hardware).toLowerCase(Locale.US);
-        if(raw.contains("mt6878"))return "天玑 7300 / 7400 系列（MT6878）";
-        if(raw.contains("sm8650"))return "Snapdragon 8 Gen 3 (SM8650)";
-        if(raw.contains("sm8550"))return "Snapdragon 8 Gen 2 (SM8550)";
-        if(raw.contains("sm8475"))return "Snapdragon 8+ Gen 1 (SM8475)";
-        return model.isEmpty() || model.equalsIgnoreCase("unknown")?hardware:model+" · "+hardware;
-    }
 }

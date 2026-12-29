@@ -24,7 +24,7 @@ final class SettingsPanel {
     private final Sources src;
     private final int ink,sub,primary,soft,base;
     private final boolean dark;
-    private TextView channel;
+    private TextView channel,catalog;
     private static final String[] APPEAR={"跟随系统","浅色","深色"};
     private static final String[] PALETTES={"樱花粉 · Nagisa","冰川蓝 · Nord","藤花紫 · Iris","抹茶绿 · Matcha"};
     SettingsPanel(MainActivity a,Sources src,boolean dark,int ink,int primary,int bg){
@@ -88,7 +88,8 @@ final class SettingsPanel {
         row(look,R.drawable.nf_moon,"明暗模式",APPEAR[mode],R.drawable.nf_arrow,()->choices(false,mode));
         LinearLayout probe=group(root,"监测与权限");
         channel=row(probe,R.drawable.nf_pulse,"采样方式",sourceLabel(),R.drawable.nf_arrow,this::channels);
-        TextView foot=text("NagisaFetch for Android  ·  0.5.2",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
+        catalog=row(probe,R.drawable.nf_bridge,"SoC 识别库",a.catalogInfo(),R.drawable.nf_arrow,this::catalogMenu);
+        TextView foot=text("NagisaFetch for Android  ·  0.6.0",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
     }
     private String sourceLabel(){return src.selected()==0?"普通模式 · 无需额外授权":"已选 "+Sources.NAMES[src.selected()]+"\n"+src.status();}
     void refresh(){if(channel!=null)channel.setText(sourceLabel());}
@@ -172,8 +173,15 @@ final class SettingsPanel {
         String[] names=theme?PALETTES:APPEAR;Sheet s=new Sheet(theme?"主题配色":"明暗模式","");
         for(int i=0;i<names.length;i++){final int pos=i;s.option(0,names[i],"",i==selected,()->a.setLook(theme,pos));}s.show();
     }
+    void refreshCatalog(){if(catalog!=null)catalog.setText(a.catalogInfo());}
+    private void catalogMenu(){
+        Sheet sheet=new Sheet("SoC 识别库",a.catalogInfo()+"。识别在本机完成。仅点击检查更新时访问 CNB，下载公共型号表，不发送硬件读数。");
+        sheet.option(R.drawable.nf_bridge,"检查更新","cnb.cool / ibukifuuko / nagisafetch",false,()->a.updateCatalog(false));
+        if(a.canRestore())sheet.option(R.drawable.nf_remove,"恢复内置库","只删除下载的型号表",false,()->a.updateCatalog(true));
+        sheet.show();
+    }
     private void channels(){
-        Sheet s=new Sheet("采样方式",src.status()+"。增强模式只在本次前台会话使用，离开后需手动重连。");
+        Sheet s=new Sheet("采样方式",src.status()+"。离开前台后暂停，返回时尝试重连。授权由管理器决定。");
         s.option(R.drawable.nf_pulse,"普通","使用应用自身权限",src.selected()==0,()->src.select(0));
         s.option(R.drawable.nf_bridge,"Shizuku","需先通过无线调试或 ADB 等方式启动服务",src.selected()==1,()->confirm(1));
         s.option(R.drawable.nf_guard,"Root","需设备已配置 su 和权限管理器",src.selected()==2,()->confirm(2));s.show();

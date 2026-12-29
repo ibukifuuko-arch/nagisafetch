@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         sources=new Sources(this,this::sourceChanged);
+        loadCatalog(0);
         Window window = getWindow();
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
@@ -218,7 +219,7 @@ public class MainActivity extends Activity {
     private void details(LinearLayout body) {
         body.addView(sectionTitle("硬件与系统", accent()));
         body.addView(infoCard(new String[][]{
-                {"SoC / CPU", socName() + " · " + Runtime.getRuntime().availableProcessors() + " cores"},
+                {"SoC / CPU", socLine()},
                 {"ABI", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown"},
                 {"屏幕密度", getResources().getDisplayMetrics().densityDpi + " dpi"},
                 {"刷新率", String.format(Locale.US, "%.1f Hz", getWindow().getWindowManager().getDefaultDisplay().getRefreshRate())},
@@ -238,7 +239,44 @@ public class MainActivity extends Activity {
         body.addView(sectionTitle("存储",accent()));
         body.addView(infoCard(new String[][]{{"数据分区",Live.NA},{"可用空间",Live.NA},{"Swap 已用",Live.NA},{"ZRAM0 实占",Live.NA}}));
     }
-    private String socName(){return Live.soc(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:"",Build.HARDWARE);}
+    private static final java.util.concurrent.ExecutorService catalogIO=Executors.newSingleThreadExecutor();
+    private SocStore store;
+    private boolean catalogBusy;
+    String catalogInfo(){return catalogBusy?"正在读取…":store==null?"内置库不可用，显示系统代号":store.summary();}
+    boolean canRestore(){return !catalogBusy && store!=null && store.active!=store.builtin;}
+    private String socLine(){
+        String model=Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:"";
+        String vendor=Build.VERSION.SDK_INT>=31?Build.SOC_MANUFACTURER:"";
+        String label=store==null?SocCatalog.fallback(model,Build.HARDWARE,Build.BOARD):
+            store.active.identify(model,Build.HARDWARE,Build.BOARD,vendor);
+        return label+" · "+Runtime.getRuntime().availableProcessors()+" 核";
+    }
+    void updateCatalog(boolean restore){loadCatalog(restore?2:1);}
+    // Only an explicit action in Settings may access CNB. Page refreshes never do I/O.
+    private void loadCatalog(int action){
+        if(catalogBusy)return;
+        catalogBusy=true;
+        if(settings!=null)settings.refreshCatalog();
+        Context context=getApplicationContext();
+        catalogIO.execute(()->{
+            SocStore loaded=null;String message="";
+            try{
+                java.io.File dir=context.getNoBackupFilesDir();
+                loaded=new SocStore(context.getAssets().open("soc.json"),dir);
+                if(action==1)message=loaded.update()?"识别库已更新":"已是最新版本";
+                if(action==2){loaded.reset();message="已恢复内置识别库";}
+            }catch(java.io.IOException|RuntimeException e){
+                message=action==0?"识别库加载失败，使用系统代号":action==1?"更新失败，保留本地识别库":"恢复失败，保留原识别库";
+            }
+            final SocStore ready=loaded;final String result=message;
+            runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;
+                catalogBusy=false;if(ready!=null)store=ready;
+                show("SoC / CPU",socLine());if(settings!=null)settings.refreshCatalog();
+                if(!result.isEmpty()&&resumed)Toast.makeText(this,result,Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
     private void usage(LinearLayout box,String title){
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(label(title,14,ink()),new LinearLayout.LayoutParams(0,-2,1));
