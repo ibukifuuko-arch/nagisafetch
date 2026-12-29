@@ -24,7 +24,6 @@ import android.widget.TextView;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 import android.widget.*;
 import android.content.res.ColorStateList;
 import androidx.core.graphics.ColorUtils;
@@ -132,21 +131,185 @@ public class MainActivity extends Activity {
         b.setBackgroundTintList(ColorStateList.valueOf(tint(.14f))); b.setTextColor(accent());
         b.setOnClickListener(v -> action.run()); return b;
     }
+    private GlassHost tabHost;
+    private FloatingNav nav;
+    static final String GLASS = "glass_nav";
+
+    void setGlass(boolean enabled) {
+        getPreferences(0).edit().putBoolean(GLASS,enabled).apply();
+        tabHost.setGlass(enabled);
+    }
+    private final Tab[] tabs = new Tab[5]; // menu ids 1..4
+    private final int[] positions = new int[tabs.length];
+    private static final int TAB_MOTION_MS = 320;
+    private final android.view.animation.PathInterpolator tabEase =
+            new android.view.animation.PathInterpolator(.26f, 0f, .12f, 1f);
+    private android.animation.ValueAnimator motion;
+
+    private final class Tab {
+        final ScrollView view;
+        final SettingsPanel panel;
+        final java.util.Map<String,TextView> readings;
+        final java.util.Map<String,LinearProgressIndicator> meters;
+
+        Tab(ScrollView view) {
+            this.view = view;
+            panel = settings;
+            readings = new java.util.HashMap<>(values);
+            meters = new java.util.HashMap<>(bars);
+        }
+    }
+
+    private void rememberScroll() {
+        for (int id = 1; id < tabs.length; id++) {
+            if (tabs[id] != null && tabs[id].view.isLaidOut()) {
+                positions[id] = tabs[id].view.getScrollY();
+            }
+        }
+    }
+
     @Override protected void onSaveInstanceState(Bundle b) {
+        rememberScroll();
+        b.putIntArray("tabScroll", positions.clone());
         b.putInt("page",page); super.onSaveInstanceState(b);
     }
-    private void build() {
-        stopLiveUpdates(); values.clear(); bars.clear();
-        dark=mode==2 || (mode==0 && (getResources().getConfiguration().uiMode & 48)==32);
-        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        screen = column(0); screen.setBackgroundColor(tint(.075f));
+
+    @Override protected void onRestoreInstanceState(Bundle b) {
+        super.onRestoreInstanceState(b);
+        int[] saved = b.getIntArray("tabScroll");
+        if (saved == null || saved.length != positions.length) return;
+        System.arraycopy(saved,0,positions,0,positions.length);
+        restoreScroll(scroller,page);
+    }
+
+    private void restoreScroll(ScrollView view,int id) {
+        final int y=positions[id];
+        if(y<=0) return;
+        view.post(()->{
+            if(tabs[id]!=null && tabs[id].view==view) view.scrollTo(0,y);
+        });
+    }
+
+    private void createShell() {
+        screen=column(0);
         screen.setOnApplyWindowInsetsListener((v,i)->{
             v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i.consumeSystemWindowInsets();
         });
-        ScrollView scroll = scroller=new ScrollView(this);
-        LinearLayout body = column(16); scroll.addView(body);
-        screen.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout stack=new FrameLayout(this);
+        screen.addView(stack,new LinearLayout.LayoutParams(-1,-1));
+        nav=new FloatingNav(this,id->{if(id!=page)showTab(id,true);});
+        tabHost=new GlassHost(this,nav);
+        stack.addView(tabHost,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(-2,dp(68),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        size.bottomMargin=dp(12);
+        stack.addView(nav,size);
+        nav.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->tabHost.invalidate());
+        setContentView(screen);screen.requestApplyInsets();
+    }
+
+    // First render and appearance/profile edits only, never an ordinary tab selection.
+    private void build() {
+        dark=mode==2 || (mode==0 && (getResources().getConfiguration().uiMode & 48)==32);
+        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        if(page<1 || page>=tabs.length) page=1;
+        if(screen==null) createShell();
+        rememberScroll();
+        interruptMotion();
+        tabHost.removeAllViews();
+        java.util.Arrays.fill(tabs,null);
+        scroller=null;
+        screen.setBackgroundColor(tint(.075f));
+        nav.palette(surface(),accent(),ink(),dark);
+        tabHost.setBackgroundColor(tint(.075f));
+        tabHost.setGlass(getPreferences(0).getBoolean(GLASS,true));
+        showTab(page,false);
+    }
+
+    private void showTab(int id, boolean animate) {
+        interruptMotion();
+        final int from=page;
+        stopLiveUpdates();
+        values.clear();bars.clear();settings=null;
+        page=id;
+        if(tabs[id]==null){
+            ScrollView view=new ScrollView(this);
+            view.setVisibility(View.GONE);
+            LinearLayout body=column(16);
+            // Keep the viewport full height. Only the end of the scroll range clears the dock.
+            body.setPadding(dp(16),dp(16),dp(16),dp(68+12+16));
+            view.addView(body);
+            populate(body);
+            tabs[id]=new Tab(view);
+            tabHost.addView(view,new FrameLayout.LayoutParams(-1,-1));
+            restoreScroll(view,id);
+        } else {
+            Tab cached=tabs[id];
+            values.putAll(cached.readings); bars.putAll(cached.meters);
+            settings=cached.panel;
+            if(settings!=null){settings.refresh();settings.refreshCatalog();}
+        }
+        scroller=tabs[id].view;
+        if(page==4) show("SoC / CPU",socLine());
+        show("采样来源",sources.status());
+        startLiveUpdates();
+        if(animate && resumed && tabHost.getWidth()>0 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            animateTabs(from,id);
+        } else settleTabs();
+    }
+
+    private void interruptMotion(){
+        android.animation.ValueAnimator running=motion;
+        motion=null; // cancel also delivers onAnimationEnd; keep current fractions for retargeting
+        if(running!=null)running.cancel();
+    }
+
+    private void settleTabs(){
+        for(Tab t:tabs)if(t!=null){
+            boolean selected=t.view==scroller;
+            t.view.setVisibility(selected?View.VISIBLE:View.GONE);
+            t.view.setImportantForAccessibility(selected?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            t.view.setTranslationX(0f);t.view.setAlpha(1f);
+        }
+        nav.target(page); nav.progress(1f);
+    }
+
+    private void animateTabs(int from,int to){
+        nav.target(to);
+        int direction=Integer.compare(nav.visual(to),nav.visual(from));
+        final float travel=direction*Math.min(dp(64),tabHost.getWidth()*.18f);
+        final float[] oldX=new float[tabs.length],oldAlpha=new float[tabs.length];
+        if(scroller.getVisibility()!=View.VISIBLE){
+            scroller.setTranslationX(travel);scroller.setAlpha(0f);scroller.setVisibility(View.VISIBLE);
+        }
+        scroller.bringToFront();
+        for(int i=1;i<tabs.length;i++)if(tabs[i]!=null){
+            View v=tabs[i].view;oldX[i]=v.getTranslationX();oldAlpha[i]=v.getAlpha();
+            v.setImportantForAccessibility(i==to?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        android.animation.ValueAnimator run=android.animation.ValueAnimator.ofFloat(0f,1f);
+        motion=run;run.setDuration(TAB_MOTION_MS);run.setInterpolator(tabEase);
+        run.addUpdateListener(anim->{
+            if(motion!=anim)return;
+            float p=anim.getAnimatedFraction();
+            nav.progress(p);
+            for(int i=1;i<tabs.length;i++){
+                if(tabs[i]==null || tabs[i].view.getVisibility()!=View.VISIBLE)continue;
+                View v=tabs[i].view;
+                v.setTranslationX(oldX[i]*(1f-p)+(i==to?0f:-travel*.65f*p));
+                v.setAlpha(i==to?oldAlpha[i]+(1f-oldAlpha[i])*p:oldAlpha[i]*(1f-p)*(1f-p));
+            }
+        });
+        run.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator anim){
+                if(motion!=anim)return;
+                motion=null;settleTabs();
+            }
+        });
+        run.start();
+    }
+
+    private void populate(LinearLayout body) {
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(4),dp(6),0,dp(16));
         String[] titles = {"", "NagisaFetch for Android", "主题", "设置", "详情"};
@@ -166,27 +329,11 @@ public class MainActivity extends Activity {
                 option.setStrokeWidth(i==themeIndex?dp(2):0); option.setMinimumHeight(dp(66));body.addView(option);
             }
         }
-        settings=null;
         if(page==3){
             settings=new SettingsPanel(this,sources,dark,ink(),accent(),surface());
             settings.render(body,mode,themeIndex,portraitUri,nickname());
         }
         if(page==4) details(body);
-        BottomNavigationView nav=new BottomNavigationView(this);
-        nav.setBackgroundColor(Color.TRANSPARENT);nav.setElevation(0);
-        nav.setItemActiveIndicatorColor(ColorStateList.valueOf(tint(.21f)));
-        ColorStateList colors=new ColorStateList(new int[][]{{android.R.attr.state_checked},{}}, new int[]{accent(),muted()});
-        nav.setItemIconTintList(colors);nav.setItemTextColor(colors);
-        nav.getMenu().add(0,1,0,"首页").setIcon(R.drawable.ic_home);
-        nav.getMenu().add(0,2,1,"主题").setIcon(R.drawable.ic_theme);
-        nav.getMenu().add(0,3,2,"设置").setIcon(R.drawable.ic_settings);
-        nav.getMenu().add(0,4,3,"详情").setIcon(R.drawable.nf_pulse);
-        nav.setSelectedItemId(page);
-        nav.setOnItemSelectedListener(item->{page=item.getItemId();build();return true;});
-        MaterialCardView dock=card();dock.setRadius(dp(34));dock.addView(nav);
-        LinearLayout.LayoutParams navSize=new LinearLayout.LayoutParams(-1,-2);
-        navSize.setMargins(dp(18),dp(4),dp(18),dp(10));screen.addView(dock,navSize);
-        setContentView(screen);screen.requestApplyInsets(); startLiveUpdates();
     }
     private String nickname(){
         String name=getPreferences(0).getString("nickname", "");return name.isEmpty()?Build.MODEL:name;

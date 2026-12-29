@@ -86,10 +86,32 @@ final class SettingsPanel {
         LinearLayout look=group(root,"外观");
         row(look,R.drawable.nf_palette,"主题配色",PALETTES[theme],R.drawable.nf_arrow,()->choices(true,theme));
         row(look,R.drawable.nf_moon,"明暗模式",APPEAR[mode],R.drawable.nf_arrow,()->choices(false,mode));
+        addGlassSwitch(look);
         LinearLayout probe=group(root,"监测与权限");
         channel=row(probe,R.drawable.nf_pulse,"采样方式",sourceLabel(),R.drawable.nf_arrow,this::channels);
         catalog=row(probe,R.drawable.nf_bridge,"SoC 识别库",a.catalogInfo(),R.drawable.nf_arrow,this::catalogMenu);
         TextView foot=text("NagisaFetch for Android  ·  0.6.0",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
+    }
+    private void addGlassSwitch(LinearLayout parent){
+        LinearLayout row=box(false);row.setPadding(dp(14),dp(11),dp(12),dp(11));row.setMinimumHeight(dp(66));
+        row.addView(icon(R.drawable.nf_glass,true),lp(dp(40),dp(40)));
+        LinearLayout labels=box(true);labels.setPadding(dp(13),0,dp(6),0);
+        TextView title=text("玻璃底栏",16,ink);title.setTypeface(Typeface.create("sans-serif-medium",0));labels.addView(title);
+        String hint=android.os.Build.VERSION.SDK_INT>=31?"模糊底栏背后的内容":"半透明底色与高光";
+        TextView description=text(hint,13,sub);description.setPadding(0,dp(4),0,0);labels.addView(description);
+        labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        com.google.android.material.materialswitch.MaterialSwitch toggle=
+                new com.google.android.material.materialswitch.MaterialSwitch(new android.view.ContextThemeWrapper(a,dark?R.style.NightPanel:R.style.DayPanel));
+        toggle.setContentDescription("玻璃底栏，"+hint);toggle.setMinimumHeight(dp(48));
+        int[][] states={{android.R.attr.state_checked},{}};
+        toggle.setThumbTintList(new ColorStateList(states,new int[]{base,sub}));
+        toggle.setTrackTintList(new ColorStateList(states,new int[]{primary,soft}));
+        toggle.setChecked(prefs.getBoolean(MainActivity.GLASS,true));
+        toggle.setOnCheckedChangeListener((v,on)->a.setGlass(on));
+        row.addView(toggle,lp(-2,-2));click(row,toggle::toggle);
+        row.setFocusable(false);row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        parent.addView(row,lp(-1,-2));
     }
     private String sourceLabel(){return src.selected()==0?"普通模式 · 无需额外授权":"已选 "+Sources.NAMES[src.selected()]+"\n"+src.status();}
     void refresh(){if(channel!=null)channel.setText(sourceLabel());}
