@@ -21,7 +21,7 @@ NagisaFetch 的命令行版和 Android 版是同一项目下的两条独立版�
 | 产品 | 当前版本 | 工程目录 | 发布说明 |
 |---|---:|---|---|
 | NagisaFetch CLI | `1.1.3` | 仓库根目录 | Python 标准库命令行工具 |
-| NagisaFetch for Android | `0.5.2` | [`android/`](android/) | 原生 Java、Android Views、Material Design 3 |
+| Android 客户端 | `0.5.2` | [`android/`](android/) | 原生 Java、Android Views、Material Design 3 |
 
 Android 版的版本号不会跟随 CLI 的 `1.1.x` 递增。发布 Android 版本时使用独立的版本标题和标签，例如 `NagisaFetch for Android 0.5.2` / `android-v0.5.2`，不要把它误写成 CLI 的 `v1.1.3`。这样 PyPI、命令行安装包和 Android APK 的更新记录就不会混在一起。
 
