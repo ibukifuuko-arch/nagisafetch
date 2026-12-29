@@ -8,6 +8,12 @@
 
 查系统信息的小工具。纯 Python 标准库写的，一个依赖都不用装。Linux / Termux / Windows 三端共用同一份脚本，Windows 下自动切到原生适配层。
 
+## NagisaFetch for Android
+
+原生 Material Design 3 Android 客户端位于 [`android/`](android/)。它保留 NagisaFetch 的主题、立绘和台词约定，并提供动态设备信息、可选 Shizuku/Root 只读采样与前台自动重连。
+
+详见 [`android/README.md`](android/README.md)。
+
 ## 版本线
 
 NagisaFetch 的命令行版和 Android 版是同一项目下的两条独立版本线，不强行共用一个版本号：
