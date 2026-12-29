@@ -1,3 +1,9 @@
+## NagisaFetch for Android
+
+原生 Material Design 3 Android 客户端位于 [`android/`](android/)。它保留 NagisaFetch 的主题、立绘和台词约定，并提供动态设备信息、可选 Shizuku/Root 只读采样与前台自动重连。
+
+详见 [`android/README.md`](android/README.md)。
+
 # nagisafetch
 
 ![tests](https://github.com/ibukifuuko-arch/nagisafetch/actions/workflows/tests.yml/badge.svg)

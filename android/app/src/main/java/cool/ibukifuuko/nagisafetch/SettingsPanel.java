@@ -1,0 +1,186 @@
+package cool.ibukifuuko.nagisafetch;
+
+import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.text.TextUtils;
+import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.widget.*;
+import androidx.core.graphics.ColorUtils;
+import androidx.core.widget.NestedScrollView;
+import com.google.android.material.bottomsheet.*;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.textfield.*;
+import java.io.InputStream;
+
+/** Compact summaries on the page; one task per sheet. */
+final class SettingsPanel {
+    private final MainActivity a;
+    private final SharedPreferences prefs;
+    private final Sources src;
+    private final int ink,sub,primary,soft,base;
+    private final boolean dark;
+    private TextView channel;
+    private static final String[] APPEAR={"跟随系统","浅色","深色"};
+    private static final String[] PALETTES={"樱花粉 · Nagisa","冰川蓝 · Nord","藤花紫 · Iris","抹茶绿 · Matcha"};
+    SettingsPanel(MainActivity a,Sources src,boolean dark,int ink,int primary,int bg){
+        this.a=a;this.src=src;this.dark=dark;this.ink=ink;this.primary=primary;base=bg;
+        prefs=a.getPreferences(0);sub=ColorUtils.blendARGB(ink,bg,.32f);soft=ColorUtils.blendARGB(bg,primary,dark?.17f:.11f);
+    }
+    private int dp(int n){return Math.round(a.getResources().getDisplayMetrics().density*n);}
+    private static LinearLayout.LayoutParams lp(int w,int h){return new LinearLayout.LayoutParams(w,h);}
+    private LinearLayout box(boolean vertical){
+        LinearLayout b=new LinearLayout(a);b.setOrientation(vertical?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+        if(!vertical)b.setGravity(Gravity.CENTER_VERTICAL);return b;
+    }
+    private TextView text(String value,int size,int color){
+        TextView v=new TextView(a);v.setTextColor(color);v.setTextSize(size);v.setText(value);v.setIncludeFontPadding(false);
+        v.setLineSpacing(dp(2),1);return v;
+    }
+    private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private ImageView icon(int id,boolean disc){
+        ImageView v=new ImageView(a);v.setImageResource(id);v.setColorFilter(disc?primary:sub);
+        if(disc){v.setBackground(bg(soft,14));v.setPadding(dp(9),dp(9),dp(9),dp(9));}
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return v;
+    }
+    private void click(View v,Runnable r){
+        v.setForeground(new RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(primary,36)),null,new ColorDrawable(Color.WHITE)));
+        v.setFocusable(true);v.setOnClickListener(w->r.run());
+    }
+    private MaterialCardView card(LinearLayout host,int color){
+        MaterialCardView c=new MaterialCardView(a);c.setCardBackgroundColor(color);c.setRadius(dp(24));c.setCardElevation(0);c.setStrokeWidth(0);c.setClipToOutline(true);host.addView(c,lp(-1,-2));return c;
+    }
+    private LinearLayout group(LinearLayout root,String title){
+        TextView h=text(title,13,primary);h.setTypeface(Typeface.create("sans-serif-medium",0));h.setPadding(dp(14),dp(21),dp(10),dp(9));root.addView(h);
+        LinearLayout list=box(true);list.setPadding(0,dp(3),0,dp(3));card(root,base).addView(list);return list;
+    }
+    private TextView row(LinearLayout host,int res,String title,String desc,int end,Runnable action){
+        LinearLayout b=box(false);b.setMinimumHeight(dp(66));b.setPadding(dp(14),dp(11),dp(12),dp(11));
+        if(res!=0)b.addView(icon(res,true),lp(dp(40),dp(40)));
+        LinearLayout labels=box(true);labels.setPadding(dp(res==0?2:13),0,dp(9),0);
+        TextView name=text(title,16,ink);name.setTypeface(Typeface.create("sans-serif-medium",0));labels.addView(name);
+        TextView summary=text(desc,13,sub);summary.setPadding(0,dp(4),0,0);
+        if(!desc.isEmpty())labels.addView(summary);
+        b.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        if(end!=0){ImageView next=icon(end,false);if(end==R.drawable.nf_check)next.setColorFilter(primary);b.addView(next,lp(dp(21),dp(21)));}
+        if(action!=null)click(b,action);host.addView(b,lp(-1,-2));return summary;
+    }
+    void render(LinearLayout root,int mode,int theme,Uri portrait,String nick){
+        MaterialCardView identity=card(root,soft);
+        LinearLayout hero=box(false);hero.setPadding(dp(15),dp(16),dp(15),dp(16));identity.addView(hero);
+        ImageView preview=new ImageView(a);preview.setBackground(bg(base,20));preview.setClipToOutline(true);
+        preview.setImageResource(R.drawable.nf_dango);preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        hero.addView(preview,lp(dp(72),dp(84)));if(portrait!=null)thumbnail(preview,portrait);
+        LinearLayout meta=box(true);meta.setPadding(dp(15),0,dp(6),0);
+        TextView name=text(nick,22,ink);name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);name.setTypeface(Typeface.create("sans-serif-medium",0));
+        meta.addView(text("设备昵称",12,primary));name.setPadding(0,dp(4),0,dp(5));meta.addView(name);meta.addView(text("Android "+android.os.Build.VERSION.RELEASE,13,sub));
+        hero.addView(meta,new LinearLayout.LayoutParams(0,-2,1));hero.addView(icon(R.drawable.nf_pen,false),lp(dp(20),dp(20)));click(hero,()->editor(-1));
+        LinearLayout personal=group(root,"个性化");
+        row(personal,R.drawable.nf_photo,"首页立绘",portrait==null?"选择本地图片":"更换或移除当前图片",R.drawable.nf_arrow,()->portrait(portrait));
+        int count=0;for(int i=0;i<6;i++)if(!prefs.getString("quote"+i,"").isEmpty())count++;
+        row(personal,R.drawable.nf_chat,"场景台词","已设置 "+count+" / 6 · 时段、电量与温度",R.drawable.nf_arrow,this::scenes);
+        LinearLayout look=group(root,"外观");
+        row(look,R.drawable.nf_palette,"主题配色",PALETTES[theme],R.drawable.nf_arrow,()->choices(true,theme));
+        row(look,R.drawable.nf_moon,"明暗模式",APPEAR[mode],R.drawable.nf_arrow,()->choices(false,mode));
+        LinearLayout probe=group(root,"监测与权限");
+        channel=row(probe,R.drawable.nf_pulse,"采样方式",sourceLabel(),R.drawable.nf_arrow,this::channels);
+        TextView foot=text("NagisaFetch for Android  ·  0.5.2",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
+    }
+    private String sourceLabel(){return src.selected()==0?"普通模式 · 无需额外授权":"已选 "+Sources.NAMES[src.selected()]+"\n"+src.status();}
+    void refresh(){if(channel!=null)channel.setText(sourceLabel());}
+    private void thumbnail(ImageView v,Uri uri){
+        if(!"content".equals(uri.getScheme()))return;
+        new Thread(()->{
+            try{
+                BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
+                try(InputStream s=a.getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(s,null,o);}
+                if(o.outWidth<=0||o.outHeight<=0)return;
+                o.inJustDecodeBounds=false;o.inSampleSize=1;
+                while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>512)o.inSampleSize*=2;
+                try(InputStream s=a.getContentResolver().openInputStream(uri)){
+                    Bitmap b=BitmapFactory.decodeStream(s,null,o);if(b!=null)a.runOnUiThread(()->{if(v.isAttachedToWindow())v.setImageBitmap(b);});
+                }
+            }catch(Exception ignored){}
+        },"nf-thumbnail").start();
+    }
+    private final class Sheet {
+        final Context context=new android.view.ContextThemeWrapper(a,dark?R.style.NightPanel:R.style.DayPanel);
+        final BottomSheetDialog dialog=new BottomSheetDialog(context);
+        final LinearLayout items=box(true);
+        Sheet(String title,String help){
+            NestedScrollView scroller=new NestedScrollView(context);scroller.setBackground(bg(base,28));scroller.addView(items);
+            items.setPadding(dp(10),dp(12),dp(10),dp(28));View handle=new View(a);handle.setBackground(bg(ColorUtils.setAlphaComponent(sub,90),4));
+            LinearLayout.LayoutParams hp=lp(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;items.addView(handle,hp);
+            TextView h=text(title,22,ink);h.setPadding(dp(16),dp(19),dp(16),dp(8));items.addView(h);
+            if(!help.isEmpty()){TextView hint=text(help,14,sub);hint.setPadding(dp(16),0,dp(16),dp(12));items.addView(hint);}
+            dialog.setContentView(scroller);
+            dialog.setOnShowListener(d->{
+                FrameLayout sheet=dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+                if(sheet!=null)sheet.setBackgroundColor(Color.TRANSPARENT);
+                dialog.getBehavior().setState(BottomSheetBehavior.STATE_EXPANDED);dialog.getBehavior().setSkipCollapsed(true);
+            });
+        }
+        void option(int icon,String title,String subtitle,boolean selected,Runnable action){
+            row(items,icon,title,subtitle,selected?R.drawable.nf_check:0,()->{dialog.dismiss();action.run();});
+        }
+        void actions(String ok,Runnable save){
+            LinearLayout buttons=box(false);buttons.setPadding(dp(14),dp(12),dp(14),0);
+            for(int i=0;i<2;i++){
+                boolean positive=i==1;MaterialButton b=new MaterialButton(context);b.setText(positive?ok:"取消");b.setAllCaps(false);b.setMinWidth(0);b.setMinimumHeight(dp(52));
+                b.setTextColor(positive?(dark?0xff17171a:Color.WHITE):primary);
+                b.setBackgroundTintList(ColorStateList.valueOf(positive?primary:soft));b.setCornerRadius(dp(24));
+                b.setOnClickListener(v->{dialog.dismiss();if(positive)save.run();});
+                LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(positive)p.setMarginStart(dp(10));buttons.addView(b,p);
+            }
+            items.addView(buttons);
+        }
+        void show(){dialog.show();}
+    }
+    private void editor(int scene){
+        boolean nick=scene<0;String key=nick?"nickname":"quote"+scene;
+        Sheet s=new Sheet(nick?"设备昵称":MainActivity.scenes[scene],nick?"留空后使用系统型号":"留空时跳过这条台词");
+        TextInputLayout box=new TextInputLayout(s.context);box.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+        box.setHint(nick?"昵称":"台词");box.setBoxCornerRadii(dp(16),dp(16),dp(16),dp(16));box.setBoxStrokeColor(primary);box.setHintTextColor(ColorStateList.valueOf(primary));
+        TextInputEditText input=new TextInputEditText(box.getContext());input.setTextColor(ink);input.setSingleLine(nick);
+        if(!nick){input.setMinLines(2);input.setMaxLines(5);input.setGravity(Gravity.TOP|Gravity.START);}
+        input.setText(prefs.getString(key,""));input.setSelection(input.length());box.addView(input,lp(-1,-2));
+        LinearLayout.LayoutParams p=lp(-1,-2);p.setMargins(dp(14),dp(8),dp(14),0);s.items.addView(box,p);
+        Runnable save=()->{prefs.edit().putString(key,input.getText().toString().trim()).apply();a.redrawSettings();if(!nick)scenes();};
+        s.actions("保存",save);
+        if(nick){input.setImeOptions(EditorInfo.IME_ACTION_DONE);input.setOnEditorActionListener((v,i,k)->{if(i!=EditorInfo.IME_ACTION_DONE)return false;s.dialog.dismiss();save.run();return true;});}
+        s.dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        s.show();input.requestFocus();
+    }
+    private void scenes(){
+        Sheet s=new Sheet("场景台词","过热优先，其次是低电量，最后按时段显示。");
+        for(int i=0;i<6;i++){
+            final int n=i;String value=prefs.getString("quote"+n,"");
+            TextView preview=row(s.items,0,MainActivity.scenes[n],value.isEmpty()?"未设置":value,R.drawable.nf_arrow,()->{s.dialog.dismiss();editor(n);});
+            preview.setMaxLines(1);preview.setEllipsize(TextUtils.TruncateAt.END);
+        }s.show();
+    }
+    private void portrait(Uri uri){
+        if(uri==null){a.choosePortrait();return;}
+        Sheet s=new Sheet("首页立绘","");s.option(R.drawable.nf_photo,"更换图片","",false,a::choosePortrait);
+        s.option(R.drawable.nf_remove,"移除立绘","不会删除原图",false,()->{Sheet c=new Sheet("移除当前立绘？","首页将恢复为默认占位图，原文件不受影响。");c.actions("移除",a::clearPortrait);c.show();});s.show();
+    }
+    private void choices(boolean theme,int selected){
+        String[] names=theme?PALETTES:APPEAR;Sheet s=new Sheet(theme?"主题配色":"明暗模式","");
+        for(int i=0;i<names.length;i++){final int pos=i;s.option(0,names[i],"",i==selected,()->a.setLook(theme,pos));}s.show();
+    }
+    private void channels(){
+        Sheet s=new Sheet("采样方式",src.status()+"。增强模式只在本次前台会话使用，离开后需手动重连。");
+        s.option(R.drawable.nf_pulse,"普通","使用应用自身权限",src.selected()==0,()->src.select(0));
+        s.option(R.drawable.nf_bridge,"Shizuku","需先通过无线调试或 ADB 等方式启动服务",src.selected()==1,()->confirm(1));
+        s.option(R.drawable.nf_guard,"Root","需设备已配置 su 和权限管理器",src.selected()==2,()->confirm(2));s.show();
+    }
+    private void confirm(int n){
+        String scope=n==1?"将通过 Shizuku 用户服务读取硬件统计。":"将请求超级用户权限，运行固定的只读采样脚本。Root 授权本身不只限于读取。";
+        Sheet s=new Sheet("连接 "+Sources.NAMES[n]+"？",scope+"\n\n仅采集 CPU、GPU、热区、内存和电池指标。不写系统节点。拒绝或连接失败时使用普通模式。结束会话不等于撤销管理器中的授权。");
+        s.actions("连接",()->src.select(n));s.show();
+    }
+}
