@@ -22,13 +22,19 @@ final class LocalProbe {
             String m=String.valueOf(e.getMessage());
             put(b,"failure",e instanceof SecurityException||m.contains("EACCES")||m.contains("EPERM")||m.contains("Permission denied")?Metrics.DENIED:Metrics.UNKNOWN);
         }
-        File[] cpus=new File("/sys/devices/system/cpu").listFiles();
-        if(cpus!=null)for(File cpu:cpus){
-            String n=cpu.getName();if(!n.matches("cpu[0-9]{1,3}"))continue;
-            String f=cpu+"/cpufreq/";
-            String cur=first(f+"scaling_cur_freq");if(cur.isEmpty())cur=first(f+"cpuinfo_cur_freq");
+        File root=new File("/sys/devices/system/cpu");
+        File[] cpus=null;
+        try{cpus=root.listFiles(f->f.getName().matches("cpu[0-9]{1,3}"));}catch(SecurityException ignored){}
+        // Directory enumeration and reads of individual nodes can have different policies.
+        if(cpus==null || cpus.length==0){
+            cpus=new File[Math.min(128,Runtime.getRuntime().availableProcessors())];
+            for(int i=0;i<cpus.length;i++)cpus[i]=new File(root,"cpu"+i);
+        }
+        for(File cpu:cpus){
+            String n=cpu.getName(), f=cpu+"/cpufreq/";
+            String cur=first(f+"scaling_cur_freq");if(Metrics.khz(cur)<0)cur=first(f+"cpuinfo_cur_freq");
             put(b,n+".cur",cur);put(b,n+".min",first(f+"cpuinfo_min_freq"));put(b,n+".max",first(f+"cpuinfo_max_freq"));
-        }else put(b,"cpu0.cur",first("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"));
+        }
         try(BufferedReader r=new BufferedReader(new FileReader("/proc/meminfo"))){
             for(String line;(line=r.readLine())!=null;){
                 if(!line.startsWith("SwapTotal:")&&!line.startsWith("SwapFree:"))continue;
@@ -43,14 +49,17 @@ final class LocalProbe {
             String type=first(z+"/type");if(type.isEmpty())continue;
             put(b,"zone."+z.getName(),type+"|"+first(z+"/temp"));
         }
-        String gpu="/sys/class/kgsl/kgsl-3d0/";
-        put(b,"gpuPct",first(gpu+"gpu_busy_percentage"));
-        String hz=first(gpu+"devfreq/cur_freq");
-        File[] devices=new File("/sys/class/devfreq").listFiles();
-        if(devices!=null)for(File f:devices){
-            if(!hz.isEmpty())break;
-            if(f.getName().matches(".*(gpu|mali).*"))hz=first(f+"/cur_freq");
-        }
-        put(b,"gpuHz",hz);return b.toString();
+        GpuNodes gpu=GpuNodes.read();
+        if(gpu.hz>=0){put(b,"gpuHz",Long.toString(gpu.hz));put(b,"gpuSource",gpu.source);}
+        if(gpu.gedLoad)put(b,"loadSource","GED");
+        if(gpu.load>=0)put(b,"gpuPct",Integer.toString(gpu.load));
+        return b.toString();
+    }
+    static void supplementGpu(Metrics.Sample result){
+        GpuNodes gpu=GpuNodes.read();
+        if(gpu.hz>=0 && Live.NA.equals(result.value("GPU 频率")))
+            result.fields.put("GPU 频率",gpu.clockText());
+        if(gpu.load>=0 && Live.NA.equals(result.value("GPU 负载")))
+            result.fields.put("GPU 负载",gpu.loadText());
     }
 }

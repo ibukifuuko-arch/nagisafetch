@@ -1,39 +1,46 @@
 # NagisaFetch for Android
 
-Material Design 3 Android client for NagisaFetch. The app is a native Java + Android Views project; it does not bundle character artwork or dialogue. Users can provide their own portrait and local scene dialogue.
+0.9.2-beta3 (21) · Android 8.0 起，compile/target 35。Java、Android Views、Material 3。应用 ID 不变。
 
-## Current source version
+详情 → 处理器与图形：每次进入详情的前台会话后台查询一次系统 Vulkan，展示首个物理设备的 API、设备名、厂商驱动版本（无符号十进制原值）及设备扩展数。点驱动版本看 GPU、完整 GL_VERSION、API、十进制与十六进制原值；仅 ARM Mali 的两端厂商、设备名与版本标记均通过核对时补充 rXpY。点设备扩展搜索名称和 specVersion，数量以成功返回的完整列表为准，枚举失败不显示部分结果。失败时只用 Android FeatureInfo 的 Vulkan 硬件版本并标注「系统声明」，不从 OpenGL ES 推断。使用 Maven Central 的 `net.java.dev.jna:jna:5.17.0@aar`，无需 NDK，支持 arm64-v8a、armeabi-v7a、x86_64、x86。首次构建需缓存此 AAR，之后可离线构建。
 
-- version `0.6.0` / versionCode `10`
-- package `cool.ibukifuuko.nagisafetch`
-- min SDK 26, compile/target SDK 35
-- JDK 17, Gradle 8.10.2, Material Components 1.12.0
-- dynamic foreground refresh for memory, battery, storage, uptime, thermal state and CPU data when available
-- optional user-selected ordinary, Shizuku or Root read-only sampling with automatic foreground reconnect for previously authorized sessions
-- MD3 settings sheets, four color themes, light/dark/system appearance, portrait and scene-dialogue customization
+运行时间包含系统休眠，清醒累计为 uptimeMillis。两者相减得到系统时钟记录的开机深睡累计，占比相对运行时间计算。不是熄屏时长；相同读数显示未观测到深睡，不足 1 秒单列毫秒。CPU 趋势按采样完成时的单调时钟定位，显示最近 30 次可读核心当前最高频率及有效样本算术平均，纵轴从 0 到窗口峰值。缺测或间隔超过 6 秒断线，切页、暂停或切换采样来源清空。
+
+点首页立绘或设置 → 个性化 → 立绘管理器。CLANNAD 区收录古河渚、冈崎汐、伊吹风子三个角色位，点名字从文件或本地收藏配图，再点缩略图预览并选择。解绑不删除原图。其他作品从本地收藏导入。旧版示例兼容原来的选择。当前没有预装原作素材；取得分发许可后，开发者可分别放入 `app/src/main/assets/clannad/` 下的 `nagisa.png`、`ushio.png`、`fuuko.png`，重建后自动显示。专属优先，取消专属后才能设通用；锁定时可浏览，需明确解锁才可换图。移除收藏不会删除文件或取消使用。主题预览内选图只改草稿，应用后才生效。
+
+详情页前台监听系统蜂窝信号，Android 10 起按可用制式分列 dBm（LTE RSRP、NR SS-RSRP 等），不代表当前数据承载；无有效信息显示不可用。首页与详情的整机 CPU 仅使用可读累计计数差分；受限时仍可独立查看本应用进程 CPU 时间相对清醒时间的增量，单核满载 100%，多核可超过，切页或恢复前台后重新采样。
+
+详情 → 启动与权限：进入详情或在详情恢复前台时，以普通应用身份在后台定向读取启动状态。Bootloader 只看 `ro.boot.flash.locked` 和 `ro.boot.vbmeta.device_state` 的明确值，冲突或无有效值显示未知。Verified Boot 单独显示 `ro.boot.verifiedbootstate` 的 green / yellow / orange / red；SELinux 优先读 `/sys/fs/selinux/enforce`（1 为 Enforcing，0 为 Permissive），失败再看 `getenforce`。本地未知时仅用当前已验证采样会话的最近有效值，断线即清除，不另起 su。超时、不可读或无法识别时不猜测。
+
+`su` 行只说明应用在少数固定路径是否看得到可执行文件；Root 会话只反映现有采样连接是否已验证，不代表永久授权。未连接或不可见不代表未 Root。Shizuku 行显示当前 Binder 连接和授权状态，未连接不代表未安装。此分组不执行 `su`，不申请权限、不建立连接，也不改变下述采样选择或重连行为。
+
+设置页点击顶部设备卡改昵称，点立绘可替换或移除，按场景分别编辑台词。空文本跳过；过热（电池 ≥45°C 或系统热状态严重以上）优先于低电（≤20%），再按 06/12/18/22 点切换。除内置示例外，图片、台词由用户自备。外观支持十一套主题及系统/浅色/深色。
+
+设置 → 监测与权限 → 采样方式。默认普通，无须授权。Shizuku 需用户先启动服务并授权（无线调试或 ADB 等）；Root 选择并确认后请求 su，使用只读固定脚本，不接收外部命令。两者均可拒绝。仅在所选方式手动连接成功后自动恢复；升级前没有成功记录时，请点「立即重试」并确认一次。临时失败按 2、4、8、16、32 秒退避，最多自动重试五次。握手不清零计数；持续稳定采样至少 30 秒且至少三次正常采样才清零。单次超时继续等待同一帧，连续三次超时断开。拒绝授权或重试耗尽后改用普通采样，可手动重试或切回普通。Root 是否再次弹窗取决于权限管理器；连接后有一次测试读取，首页/详情可见时约每两秒采样，存储约每三十秒。切到后台停止采样，Activity 停止时断开增强会话；再次进入前台时仅按上述条件恢复。切换普通模式不会撤销管理器已保存的授权。增强授权范围大于应用实际读取的指标，只在信任构建来源时启用。
+
+CPU 使用率由 /proc/stat 两次有效采样求差，idle、iowait 计为空闲；当前频率及硬件范围来自 cpufreq。GPU 频率按来源优先显示 gpufreqv2 的 GPU REALOPP FmeterFreq、GED 索引后的 kHz、GPU OPP Freq、带单位的当前 GPU 时钟，最后回退到 KGSL 或 GPU/Mali devfreq（Hz）。GED 负载取 loading/blocked/idle 首列；保留零值，不将频率换算为负载。普通和 Shizuku 共用读取逻辑，Root 固定只读帧增加 GED、13000000.mali 和 gpufreq_status 前 12 行的 GPU 字段，复用解析，缺项由普通进程补读；热区按名称匹配最高温，电池温度来自系统广播。满充和设计容量按标准电源节点 μAh 换算，不是实时剩余电量。ZRAM0 为 mm_stat 第三个字段。机型、内核及权限不同，无法保证所有节点可用。MT6878 不区分具体商业后缀。
+
+构建：JDK 17，Gradle 8.10.2，SDK 35。用 Android Studio 打开本目录，或在本目录运行 `gradle :app:assembleDebug`。云端测试流程见仓库根目录 `.ci/Android.md`，签名仅在本地完成。
+
+## SoC 识别库
+
+[离线型号表](app/src/main/assets/soc.json) 随安装包提供。`8750` 或 `SM8750-AB` 对应高通骁龙 8 至尊版，`MT6878` 仅标注系列。设置 → 监测与权限 → SoC 识别库 → 检查更新，手动通过 HTTPS 读取 CNB 的公共 JSON，不提交设备读数。仅接受修订号更高、与内置表兼容的有效数据，下载失败保留本地版本。下载更新后可恢复内置库。
+
+## 看板娘与首页标识
+
+设置 → 个性化 → 看板娘：角色名默认古河渚，与设备昵称独立。沿用旧通用立绘和授权；专属图优先，图片不可用时显示三色团子。锁定保存当前首页人物和构图（也可锁定团子），解锁恢复各主题原设置。锁定期间重置本套也保留立绘及构图。
+
+主题工坊 → 预览 → 向下滚动控制区至首页标识。文字默认 NagisaFetch，可选文字、图片、图文、隐藏，支持左中右对齐和透明 PNG。图片不可用时回退文字。取消不保存，应用后按主题保存；重置本套也重置标识。隐藏不影响刷新，标识不改变桌面名称。
+
+## 主题工坊
+
+点底栏第二项，在「全部 / 收藏」中点卡片预览。预览使用真实首页卡片和示例数值；取消或返回不会应用修改。星标独立保存。选择「专属立绘」或「全屏背景」后，可调整背景可见度，确认「应用到首页」才保存。每套独立记录，不改通用立绘、昵称、六个场景、明暗或玻璃底栏偏好。恢复默认打开 Nagisa 的默认搭配预览，确认后仅重置该套的图片、构图、卡片和时钟。
+
+有背景或立绘（含通用立绘）时，点「调整背景」或「调整立绘」。单指拖动，双指围绕触点缩放，也可用滑块调至 1–4 倍。「居中复位」恢复居中铺满；取消或返回只放弃本次构图，「完成」回到预览，最后点「应用到首页」才保存。换图或清除会重置对应构图，不改原图。「只恢复卡片与时钟」保留构图。画廊和首页沿用同一焦点和倍率，横竖屏与不同画框会自动裁去边缘。
+
+本地图片由 Android 文档选择器提供，授权保存在设备上，不联网发送图片。移走原文件或撤销权限后需重新选择。推荐竖幅背景与透明 PNG 立绘。没有素材时显示原创三色团子。没有在线商店，不支持脚本或第三方格式。
 
 
-## Offline SoC lookup
+### 本地搭配和分享
 
-[The bundled catalog](app/src/main/assets/soc.json) maps platform IDs to display names without a network connection. For example, `8750` and `SM8750-AB` resolve to Snapdragon 8 Elite. A known conflicting manufacturer blocks the numeric shortcut. Shared IDs such as `MT6878` identify a family, not an exact retail suffix. Unknown chips keep their reported codes.
-
-In **设置 → 监测与权限 → SoC 识别库**, tap **检查更新** to fetch [the public CNB catalog](https://cnb.cool/ibukifuuko/nagisafetch/-/git/raw/master/android/app/src/main/assets/soc.json). The optional HTTPS download needs the Internet permission; it sends no hardware readings. A newer valid catalog is cached privately, not installed as code. If the download fails, the current local table is retained. **恢复内置库** discards a downloaded update.
-
-For contributions, add a canonical uppercase ID under `models` and any unambiguous alternative under `aliases`. Raise the positive integer `revision` for each data update. Keep `schema` at 1 and preserve the bundled IDs and aliases. Use UTF-8 JSON up to 256 KiB, without scripts or paths. Matching tests are in [SocCatalogTest.java](checks/SocCatalogTest.java).
-
-## Versioning and release line
-
-This Android client has its own release line. The current CLI release in the repository root is `1.1.3`, while this app is `0.6.0`; those numbers intentionally do not match.
-
-- CLI release: `1.1.3`
-- Android release: `0.6.0`
-- recommended Android tag: `android-v0.6.0`
-- recommended Android release title: `NagisaFetch for Android 0.6.0`
-
-Do not publish the Android APK as `v1.1.3`, because that name belongs to the CLI line. This separation keeps PyPI packages, command-line changelogs, Android APKs and future Android releases independently understandable.
-
-## Build
-
-Open this directory in Android Studio, sync the project, and run the `app` configuration. A local ARM64 Debian build can use the existing Maple Code environment with JDK 17 and Android SDK 35. Do not distribute debug-signed APKs as production releases.
-
-Root sampling is optional and uses fixed read-only paths. After selection, returning to the foreground can trigger another connection attempt. Whether an authorization dialog appears depends on the device permission manager.
+在预览下方选「另存为」建立独立副本（最多 24 套），本机保留素材引用，原主题不变。选「导出」生成 `.nftheme` v1，工坊顶部「导入」可以预览、命名，再保存并应用。文件只包含内置配色 ID、卡片参数、时钟位置和背景强度，最多 4 KiB。不会分享搭配名、图片、路径、Logo、台词、昵称、采样方式或授权。导入时沿用接收方的本地图片与看板娘锁定。

@@ -12,7 +12,10 @@ public final class ProbeService extends Binder {
         if(code!=SNAPSHOT)return super.onTransact(code,in,out,flags);
         in.enforceInterface(ID);
         if(out==null || in.dataAvail()!=0)return false;
-        String s=LocalProbe.read();out.writeNoException();out.writeString(s);return true;
+        String s=LocalProbe.read();
+        String mode=BootReader.node();
+        if("1".equals(mode)||"0".equals(mode))s+="enforce="+mode+"\n";
+        out.writeNoException();out.writeString(s);return true;
     }
     static String sample(IBinder binder)throws RemoteException {
         Parcel data=Parcel.obtain(),reply=Parcel.obtain();

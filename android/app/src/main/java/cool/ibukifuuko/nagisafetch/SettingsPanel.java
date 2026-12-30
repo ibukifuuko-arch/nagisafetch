@@ -26,7 +26,6 @@ final class SettingsPanel {
     private final boolean dark;
     private TextView channel,catalog;
     private static final String[] APPEAR={"跟随系统","浅色","深色"};
-    private static final String[] PALETTES={"樱花粉 · Nagisa","冰川蓝 · Nord","藤花紫 · Iris","抹茶绿 · Matcha"};
     SettingsPanel(MainActivity a,Sources src,boolean dark,int ink,int primary,int bg){
         this.a=a;this.src=src;this.dark=dark;this.ink=ink;this.primary=primary;base=bg;
         prefs=a.getPreferences(0);sub=ColorUtils.blendARGB(ink,bg,.32f);soft=ColorUtils.blendARGB(bg,primary,dark?.17f:.11f);
@@ -74,23 +73,24 @@ final class SettingsPanel {
         LinearLayout hero=box(false);hero.setPadding(dp(15),dp(16),dp(15),dp(16));identity.addView(hero);
         ImageView preview=new ImageView(a);preview.setBackground(bg(base,20));preview.setClipToOutline(true);
         preview.setImageResource(R.drawable.nf_dango);preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        hero.addView(preview,lp(dp(72),dp(84)));if(portrait!=null)thumbnail(preview,portrait);
+        hero.addView(preview,lp(dp(72),dp(84)));a.portraitThumb(preview);
         LinearLayout meta=box(true);meta.setPadding(dp(15),0,dp(6),0);
         TextView name=text(nick,22,ink);name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);name.setTypeface(Typeface.create("sans-serif-medium",0));
         meta.addView(text("设备昵称",12,primary));name.setPadding(0,dp(4),0,dp(5));meta.addView(name);meta.addView(text("Android "+android.os.Build.VERSION.RELEASE,13,sub));
         hero.addView(meta,new LinearLayout.LayoutParams(0,-2,1));hero.addView(icon(R.drawable.nf_pen,false),lp(dp(20),dp(20)));click(hero,()->editor(-1));
         LinearLayout personal=group(root,"个性化");
-        row(personal,R.drawable.nf_photo,"首页立绘",portrait==null?"选择本地图片":"更换或移除当前图片",R.drawable.nf_arrow,()->portrait(portrait));
+        row(personal,R.drawable.nf_photo,"立绘管理器","CLANNAD 角色与本地收藏",R.drawable.nf_arrow,a::managePortraits);
+        row(personal,R.drawable.nf_photo,"看板娘",IdentityStyle.name(prefs.getString(IdentityStyle.NAME,""))+(a.lockedMascot()?" · 已锁定":" · 跟随主题"),R.drawable.nf_arrow,()->mascot(portrait));
         int count=0;for(int i=0;i<6;i++)if(!prefs.getString("quote"+i,"").isEmpty())count++;
         row(personal,R.drawable.nf_chat,"场景台词","已设置 "+count+" / 6 · 时段、电量与温度",R.drawable.nf_arrow,this::scenes);
         LinearLayout look=group(root,"外观");
-        row(look,R.drawable.nf_palette,"主题配色",PALETTES[theme],R.drawable.nf_arrow,()->choices(true,theme));
+        row(look,R.drawable.nf_palette,"主题工坊",ThemeBook.ALL[theme].title+" · "+ThemeBook.ALL[theme].subtitle,R.drawable.nf_arrow,a::openWorkshop);
         row(look,R.drawable.nf_moon,"明暗模式",APPEAR[mode],R.drawable.nf_arrow,()->choices(false,mode));
         addGlassSwitch(look);
         LinearLayout probe=group(root,"监测与权限");
         channel=row(probe,R.drawable.nf_pulse,"采样方式",sourceLabel(),R.drawable.nf_arrow,this::channels);
         catalog=row(probe,R.drawable.nf_bridge,"SoC 识别库",a.catalogInfo(),R.drawable.nf_arrow,this::catalogMenu);
-        TextView foot=text("NagisaFetch for Android  ·  0.6.0",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
+        TextView foot=text("NagisaFetch · 0.9.2-beta3 (21)",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
     }
     private void addGlassSwitch(LinearLayout parent){
         LinearLayout row=box(false);row.setPadding(dp(14),dp(11),dp(12),dp(11));row.setMinimumHeight(dp(66));
@@ -113,7 +113,7 @@ final class SettingsPanel {
         row.setFocusable(false);row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         parent.addView(row,lp(-1,-2));
     }
-    private String sourceLabel(){return src.selected()==0?"普通模式 · 无需额外授权":"已选 "+Sources.NAMES[src.selected()]+"\n"+src.status();}
+    private String sourceLabel(){return src.selected()==0?"普通模式 · 无需额外授权":src.status();}
     void refresh(){if(channel!=null)channel.setText(sourceLabel());}
     private void thumbnail(ImageView v,Uri uri){
         if(!"content".equals(uri.getScheme()))return;
@@ -186,13 +186,29 @@ final class SettingsPanel {
             preview.setMaxLines(1);preview.setEllipsize(TextUtils.TruncateAt.END);
         }s.show();
     }
+    private void mascot(Uri uri){
+        boolean locked=a.lockedMascot();
+        Sheet s=new Sheet("看板娘",locked?"立绘和构图已固定。请先解锁再换图或调整构图。":"主题专属立绘优先，未设置时使用通用立绘。锁定将固定当前首页人物和构图。");
+        s.option(R.drawable.nf_pen,"角色名",IdentityStyle.name(prefs.getString(IdentityStyle.NAME,"")),false,()->{
+            Sheet form=new Sheet("角色名","留空恢复古河渚，不改变设备昵称。");
+            TextInputEditText input=new TextInputEditText(form.context);input.setTextColor(ink);input.setSingleLine();input.setHint("古河渚");
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
+            input.setText(prefs.getString(IdentityStyle.NAME,""));form.items.addView(input,lp(-1,-2));
+            form.actions("保存",()->{prefs.edit().putString(IdentityStyle.NAME,input.getText().toString().trim()).apply();a.redrawSettings();});form.show();
+        });
+        com.google.android.material.materialswitch.MaterialSwitch pin=new com.google.android.material.materialswitch.MaterialSwitch(s.context);
+        pin.setText("锁定当前看板娘");pin.setTextColor(ink);pin.setChecked(locked);pin.setPadding(dp(16),0,dp(16),0);
+        pin.setOnCheckedChangeListener((v,on)->{s.dialog.dismiss();a.pinMascot(on);});s.items.addView(pin,lp(-1,dp(56)));
+        if(!locked)s.option(R.drawable.nf_photo,"通用立绘",uri==null?"选择本地图片":"更换或移除",false,()->portrait(uri));
+        s.show();
+    }
     private void portrait(Uri uri){
-        if(uri==null){a.choosePortrait();return;}
-        Sheet s=new Sheet("首页立绘","");s.option(R.drawable.nf_photo,"更换图片","",false,a::choosePortrait);
-        s.option(R.drawable.nf_remove,"移除立绘","不会删除原图",false,()->{Sheet c=new Sheet("移除当前立绘？","首页将恢复为默认占位图，原文件不受影响。");c.actions("移除",a::clearPortrait);c.show();});s.show();
+        if(uri==null){a.managePortraits();return;}
+        Sheet s=new Sheet("通用立绘","");s.option(R.drawable.nf_photo,"立绘管理器","专属优先，取消专属后可更换通用图",false,a::managePortraits);
+        s.option(R.drawable.nf_remove,"移除立绘","不会删除原图",false,()->{Sheet c=new Sheet("移除当前立绘？","使用通用立绘的主题将显示三色团子，专属图和原文件不变。");c.actions("移除",a::clearPortrait);c.show();});s.show();
     }
     private void choices(boolean theme,int selected){
-        String[] names=theme?PALETTES:APPEAR;Sheet s=new Sheet(theme?"主题配色":"明暗模式","");
+        String[] names=APPEAR;Sheet s=new Sheet(theme?"主题配色":"明暗模式","");
         for(int i=0;i<names.length;i++){final int pos=i;s.option(0,names[i],"",i==selected,()->a.setLook(theme,pos));}s.show();
     }
     void refreshCatalog(){if(catalog!=null)catalog.setText(a.catalogInfo());}
@@ -203,14 +219,15 @@ final class SettingsPanel {
         sheet.show();
     }
     private void channels(){
-        Sheet s=new Sheet("采样方式",src.status()+"。离开前台后暂停，返回时尝试重连。授权由管理器决定。");
+        Sheet s=new Sheet("采样方式",src.status()+"。手动连接成功后才会自动恢复。授权由管理器决定。");
+        if(src.canRetry())s.option(R.drawable.nf_pulse,"立即重试","重新确认并连接 "+Sources.NAMES[src.selected()],false,()->confirm(src.selected()));
         s.option(R.drawable.nf_pulse,"普通","使用应用自身权限",src.selected()==0,()->src.select(0));
         s.option(R.drawable.nf_bridge,"Shizuku","需先通过无线调试或 ADB 等方式启动服务",src.selected()==1,()->confirm(1));
         s.option(R.drawable.nf_guard,"Root","需设备已配置 su 和权限管理器",src.selected()==2,()->confirm(2));s.show();
     }
     private void confirm(int n){
         String scope=n==1?"将通过 Shizuku 用户服务读取硬件统计。":"将请求超级用户权限，运行固定的只读采样脚本。Root 授权本身不只限于读取。";
-        Sheet s=new Sheet("连接 "+Sources.NAMES[n]+"？",scope+"\n\n仅采集 CPU、GPU、热区、内存和电池指标。不写系统节点。拒绝或连接失败时使用普通模式。结束会话不等于撤销管理器中的授权。");
+        Sheet s=new Sheet("连接 "+Sources.NAMES[n]+"？",scope+"\n\n仅读取 CPU、GPU、热区、内存、电池指标和 SELinux 状态。不写系统节点。拒绝或连接失败时使用普通模式。结束会话不等于撤销管理器中的授权。");
         s.actions("连接",()->src.select(n));s.show();
     }
 }

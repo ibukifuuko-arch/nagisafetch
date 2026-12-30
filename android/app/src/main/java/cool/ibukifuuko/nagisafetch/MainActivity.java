@@ -41,7 +41,37 @@ import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
     private static final int PICK_IMAGE = 42;
-    private final int[] accents = {Color.rgb(136, 71, 95), Color.rgb(55, 102, 145), Color.rgb(111, 76, 145), Color.rgb(58, 111, 87)};
+    private ThemeWorkshop workshop;
+    private ThemeWorkshop.Draft look;
+    private boolean preview;
+    boolean themeDark(){return dark;}
+    void openWorkshop(){if(page!=2)showTab(2,true);}
+    void themeRemoved(){themeIndex=workshop.saved();build();}
+    void acceptTheme(int index){
+        themeIndex=index;page=1;build();
+        positions[1]=0;final ScrollView visible=scroller;
+        visible.post(()->{if(scroller==visible)visible.scrollTo(0,0);});
+    }
+    private int groupColor(String key){return look.style.color(dark,ThemeBook.group(key));}
+    private boolean hasWall(){return look.wall!=null && look.strength>0;}
+    // Build the actual home cards with isolated bindings. No sensor or permission requests in a preview.
+    void previewHome(LinearLayout body,ThemeWorkshop.Draft edit){
+        ThemeWorkshop.Draft original=look;
+        java.util.Map<String,TextView> oldValues=new java.util.HashMap<>(values);
+        java.util.Map<String,LinearProgressIndicator> oldBars=new java.util.HashMap<>(bars);
+        values.clear();bars.clear();look=edit;preview=true;
+        try{
+            edit.brand=new Brand(this,edit,workshop.images,dark);
+            body.addView(edit.brand,new LinearLayout.LayoutParams(-1,dp(52)));
+            home(body);
+            edit.layer.bind(body);
+            show("clock",clockTime());
+            meter("运行内存",5L<<30,8L<<30);meter("数据分区",94L<<30,256L<<30);meter("剩余电量",78,100);
+            dialogue();
+        }finally{
+            values.clear();values.putAll(oldValues);bars.clear();bars.putAll(oldBars);look=original;preview=false;
+        }
+    }
     private int themeIndex;
     private Uri portraitUri;
     private LinearLayout screen;
@@ -52,18 +82,39 @@ public class MainActivity extends Activity {
     private void sourceChanged(){
         if(settings!=null)settings.refresh();
         show("采样来源",sources.status());
+        if(resumed&&page==4){
+            show("Root 会话",BootStatus.rootSession(sources.effective()));
+            showPolicy();
+        }
+        if(displayedFrame!=null&&!sources.accepts(displayedFrame)){
+            displayedFrame=null;
+            for(String key:new Metrics().parse("").fields.keySet())show(key,Live.NA);
+            show("核列表",Live.NA);
+            clearTrend();
+        }
+    }
+    private Sources.Frame displayedFrame;
+    private void showPolicy(){
+        if(resumed&&page==4)show("SELinux",sources.policy(boot==null?BootStatus.UNKNOWN:boot.selinux));
     }
     void redrawSettings(){
         int y=scroller==null?0:scroller.getScrollY();build();
         ScrollView target=scroller;target.post(()->target.scrollTo(0,y));
     }
     void setLook(boolean theme,int n){
-        if(theme)themeIndex=n;else mode=n;
-        getPreferences(0).edit().putInt(theme?"theme":"appearance",n).apply();redrawSettings();
+        if(theme){openWorkshop();return;}
+        mode=n;getPreferences(0).edit().putInt("appearance",n).apply();redrawSettings();
+    }
+    void pinMascot(boolean on){workshop.lock(on);}
+    boolean lockedMascot(){return getPreferences(0).getBoolean(IdentityStyle.LOCK,false);}
+    private boolean blockPortrait(){
+        if(!lockedMascot())return false;
+        Toast.makeText(this,"请先在设置 → 看板娘中解锁立绘",Toast.LENGTH_SHORT).show();return true;
     }
     void clearPortrait(){
-        Uri old=portraitUri;portraitUri=null;getPreferences(0).edit().remove("portrait").apply();
-        if(old!=null)try{getContentResolver().releasePersistableUriPermission(old,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(RuntimeException ignored){}
+        if(blockPortrait())return;
+        Uri old=portraitUri;portraitUri=null;getPreferences(0).edit().putLong("portraitEpoch",getPreferences(0).getLong("portraitEpoch",0)+1).remove("portrait").apply();
+        workshop.releaseUnused(old);
         redrawSettings();
     }
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -83,22 +134,22 @@ public class MainActivity extends Activity {
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        themeIndex = getPreferences(0).getInt("theme", 0);
+        workshop=new ThemeWorkshop(this);themeIndex=workshop.saved();workshop.restore(state);
         android.content.SharedPreferences prefs=getPreferences(0);
         mode=prefs.getInt("appearance",prefs.contains("dark")?(prefs.getBoolean("dark",false)?2:1):0);
         String saved = getPreferences(0).getString("portrait", null);
-        if (saved != null) portraitUri = Uri.parse(saved);
+        if (saved != null) portraitUri = ThemeArt.uri(saved);
         page = state == null ? 1 : state.getInt("page",1);
         build();
     }
 
-    @Override protected void onResume() { super.onResume(); resumed=true; sources.foreground(); startLiveUpdates(); }
-    @Override protected void onPause() { resumed=false; stopLiveUpdates(); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); resumed=true; sources.foreground(); startLiveUpdates(); workshop.resume(); }
+    @Override protected void onPause() { resumed=false; stopLiveUpdates(); boot=null; super.onPause(); }
     @Override protected void onStop(){sources.leave();super.onStop();}
-    @Override protected void onDestroy() { sources.leave();stopLiveUpdates(); ui.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override protected void onDestroy() { workshop.close();sources.leave();stopLiveUpdates(); ui.removeCallbacksAndMessages(null); super.onDestroy(); }
 
     private int dp(int n) { return (int) (n * getResources().getDisplayMetrics().density + .5f); }
-    private int accent() { return dark?ColorUtils.blendARGB(accents[themeIndex],Color.WHITE,.58f):accents[themeIndex]; }
+    private int accent() {return look.style.color(dark,0);}
     private TextView label(String value, float size, int color) {
         TextView view = new TextView(this);
         view.setText(value); view.setTextSize(size); view.setTextColor(color);
@@ -110,15 +161,15 @@ public class MainActivity extends Activity {
     }
     private MaterialCardView card() {
         MaterialCardView card = new MaterialCardView(this);
-        card.setCardBackgroundColor(surface()); card.setRadius(dp(24)); card.setCardElevation(0); card.setStrokeWidth(0);
+        card.setCardBackgroundColor(surface());card.setRadius(dp(look.pane.radius));card.setCardElevation(0);card.setStrokeWidth(0);
         return card;
     }
 
     private int page = 1;
-    private int surface() { return dark ? ColorUtils.blendARGB(0xff17171a, accents[themeIndex], .08f) : Color.WHITE; }
-    private int tint(float amount) { return dark ? ColorUtils.blendARGB(0xff17171a, accents[themeIndex], amount) : ColorUtils.blendARGB(Color.WHITE, accent(), amount); }
-    private int ink() { return dark ? ColorUtils.blendARGB(Color.WHITE, accent(), .08f) : ColorUtils.blendARGB(0xff17171a, accents[themeIndex], .24f); }
-    private int muted() { return dark ? 0xffc8c1c5 : 0xff7d6971; }
+    private int surface() {return look.style.surface(dark);}
+    private int tint(float amount){return ThemeBook.mix(surface(),accent(),amount);}
+    private int ink(){return look.style.ink(dark);}
+    private int muted(){return ThemeBook.mix(ink(),surface(),.27f);}
     private LinearLayout column(int padding) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -170,6 +221,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle b) {
         rememberScroll();
+        workshop.save(b);
         b.putIntArray("tabScroll", positions.clone());
         b.putInt("page",page); super.onSaveInstanceState(b);
     }
@@ -210,6 +262,7 @@ public class MainActivity extends Activity {
 
     // First render and appearance/profile edits only, never an ordinary tab selection.
     private void build() {
+        look=workshop.applied(themeIndex);
         dark=mode==2 || (mode==0 && (getResources().getConfiguration().uiMode & 48)==32);
         getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         if(page<1 || page>=tabs.length) page=1;
@@ -218,10 +271,11 @@ public class MainActivity extends Activity {
         interruptMotion();
         tabHost.removeAllViews();
         java.util.Arrays.fill(tabs,null);
+        trend=null;
         scroller=null;
-        screen.setBackgroundColor(tint(.075f));
+        screen.setBackgroundColor(look.style.page(dark));
         nav.palette(surface(),accent(),ink(),dark);
-        tabHost.setBackgroundColor(tint(.075f));
+        look.layer=new PanelLayer(tabHost,workshop.images,look,dark);
         tabHost.setGlass(getPreferences(0).getBoolean(GLASS,true));
         showTab(page,false);
     }
@@ -312,28 +366,47 @@ public class MainActivity extends Activity {
     private void populate(LinearLayout body) {
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(4),dp(6),0,dp(16));
-        String[] titles = {"", "NagisaFetch for Android", "主题", "设置", "详情"};
-        header.addView(label(titles[page],27,ink()),new LinearLayout.LayoutParams(0,-2,1));
-        if(page==1) header.addView(button("刷新",this::refreshHome));
-        body.addView(header);
-        if(page==1) home(body);
-        if(page==2) {
-            String[] names={"樱花粉  ·  Nagisa","冰川蓝  ·  Nord","藤花紫  ·  Iris","抹茶绿  ·  Matcha"};
-            for(int i=0;i<names.length;i++) {
-                final int n=i;
-                MaterialButton option=button(names[i]+(i==themeIndex?"    ✓":""),()->{
-                    themeIndex=n; getPreferences(0).edit().putInt("theme",n).apply(); build();
-                });
-                option.setBackgroundTintList(ColorStateList.valueOf(ColorUtils.blendARGB(Color.WHITE,accents[i],.15f)));
-                option.setTextColor(accents[i]); option.setStrokeColor(ColorStateList.valueOf(accents[i]));
-                option.setStrokeWidth(i==themeIndex?dp(2):0); option.setMinimumHeight(dp(66));body.addView(option);
-            }
+        String[] titles = {"", "NagisaFetch", "主题工坊", "设置", "详情"};
+        TextView heading=label(titles[page],27,ink());
+        heading.setSingleLine(true);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heading.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        heading.setAutoSizeTextTypeUniformWithConfiguration(15,27,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        header.addView(page==1?new Brand(this,look,workshop.images,dark):heading,new LinearLayout.LayoutParams(0,dp(52),1));
+        if(page==1){
+            ImageButton refresh=new ImageButton(this);
+            refresh.setImageResource(android.R.drawable.ic_popup_sync);
+            refresh.setImageTintList(ColorStateList.valueOf(accent()));
+            refresh.setContentDescription("刷新系统信息");refresh.setTooltipText("刷新");
+            refresh.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(ColorUtils.setAlphaComponent(accent(),48)),fill(tint(.12f),24),null));
+            refresh.setScaleType(ImageView.ScaleType.FIT_CENTER);refresh.setPadding(dp(12),dp(12),dp(12),dp(12));
+            refresh.setOnClickListener(v->{
+                refreshHome();
+                if(android.animation.ValueAnimator.areAnimatorsEnabled()){
+                    v.animate().cancel();v.setRotation(0);v.animate().rotation(360f).setDuration(400).start();
+                }
+            });
+            header.addView(refresh,new LinearLayout.LayoutParams(dp(48),dp(48)));
         }
+        if(hasWall()){
+            header.setBackground(fill(ColorUtils.setAlphaComponent(surface(),235),22));
+            header.setPadding(dp(14),dp(5),dp(8),dp(5));
+            LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(-1,-2);hp.bottomMargin=dp(12);body.addView(header,hp);
+        } else body.addView(header);
+        if(page==1) home(body);
+        if(page==2)workshop.render(body,themeIndex,dark,portraitUri);
         if(page==3){
             settings=new SettingsPanel(this,sources,dark,ink(),accent(),surface());
-            settings.render(body,mode,themeIndex,portraitUri,nickname());
+            // SettingsPanel indexes the immutable built-in palette list.
+            settings.render(body,mode,ThemeBook.resolve(look.style.palette(),0),portraitUri,nickname());
         }
         if(page==4) details(body);
+        if(page==1 || page==4)look.layer.bind(body);
+    }
+    private String clockTime(){
+        String pattern=android.text.format.DateFormat.is24HourFormat(this)?"HH:mm":"hh:mm";
+        return android.text.format.DateFormat.format(pattern,System.currentTimeMillis()).toString();
     }
     private String nickname(){
         String name=getPreferences(0).getString("nickname", "");return name.isEmpty()?Build.MODEL:name;
@@ -342,24 +415,42 @@ public class MainActivity extends Activity {
         MaterialCardView hero=card(); body.addView(hero);
         LinearLayout row=new LinearLayout(this); row.setPadding(dp(12),dp(12),dp(12),dp(12));hero.addView(row);
         FrameLayout art=new FrameLayout(this);art.setMinimumHeight(dp(242));art.setBackground(fill(tint(.36f),18));art.setClipToOutline(true);
-        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        if(portraitUri!=null) try{image.setImageURI(portraitUri);}catch(RuntimeException ignored){}
+        ThemeArt.Portrait image=new ThemeArt.Portrait(this,look);
+        look.portraitView=image;
+        final Uri portrait=look.portrait();
+        image.setImageResource(R.drawable.nf_dango);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         art.addView(image,new FrameLayout.LayoutParams(-1,-1));
-        View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0x22000000,0x99000000}));art.addView(shade);
-        if(image.getDrawable()==null){TextView add=label("＋  添加立绘",14,ink());add.setGravity(Gravity.CENTER);art.addView(add,new FrameLayout.LayoutParams(-1,dp(64)));}
-        TextView clock=label("",42,Color.WHITE); values.put("clock",clock);clock.setTextSize(42);clock.setTextColor(Color.WHITE);clock.setLineSpacing(0,.91f);clock.setGravity(Gravity.CENTER);clock.setPadding(0,0,0,dp(16));clock.setShadowLayer(8,0,2,0x66000000);
-        art.addView(clock,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));art.setContentDescription("更换立绘");art.setOnClickListener(v->choosePortrait());
-        row.addView(art,new LinearLayout.LayoutParams(0,-1, .44f));
+        View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0x11000000,0xb0000000}));art.addView(shade);
+        TextView add=label(portrait==null?"＋  选立绘":"图片不可用",13,ink());add.setGravity(Gravity.CENTER);
+        add.setBackground(fill(ColorUtils.setAlphaComponent(surface(),225),16));add.setVisibility(portrait==null&&!preview&&!look.locked?View.VISIBLE:View.GONE);
+        FrameLayout.LayoutParams tip=new FrameLayout.LayoutParams(-1,dp(36),Gravity.TOP);tip.setMargins(dp(6),dp(6),dp(6),0);art.addView(add,tip);
+        if(portrait!=null)workshop.images.load(portrait,960,bitmap->{
+            if(bitmap==null){add.setVisibility(View.VISIBLE);return;}
+            image.bitmap=bitmap;image.invalidate();add.setVisibility(View.GONE);
+        });
+        TextView clock=label("",24,ink());values.put("clock",clock);
+        clock.setSingleLine(true);clock.setGravity(Gravity.CENTER);clock.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));
+        clock.setAutoSizeTextTypeUniformWithConfiguration(12,24,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        String mascot=IdentityStyle.name(getPreferences(0).getString(IdentityStyle.NAME,""));
+        art.setContentDescription(mascot+(look.locked?"，立绘已锁定":"，更换立绘"));
+        if(!preview)art.setOnClickListener(v->managePortraits());
+        row.addView(art,new LinearLayout.LayoutParams(0,-1,.44f));
         LinearLayout details=column(0);details.setPadding(dp(16),0,dp(2),0);details.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(details,new LinearLayout.LayoutParams(0,-2,.56f));
+        TextView role=label(mascot,15,accent());role.setSingleLine();role.setEllipsize(android.text.TextUtils.TruncateAt.END);details.addView(role);
+        look.layer.clock(clock,art,details,shade,add);
         long minutes=android.os.SystemClock.elapsedRealtime()/60000;
         String[][] fields={{"设备名称",nickname()},{"操作系统","Android "+Build.VERSION.RELEASE+" · API "+Build.VERSION.SDK_INT},{"处理器架构",Build.SUPPORTED_ABIS[0]},{"开机时长",minutes/60+" 小时 "+minutes%60+" 分"}};
-        for(String[] field:fields){ TextView key=label(field[0],12,accent());key.setPadding(0,dp(9),0,0);details.addView(key);TextView value=label(field[1],16,ink()); details.addView(value); if(field[0].equals("开机时长")) values.put("运行时间",value); }
+        for(String[] field:fields){ TextView key=label(field[0],12,groupColor(field[0]));key.setPadding(0,dp(9),0,0);details.addView(key);TextView value=label(field[1],16,ink()); details.addView(value); if(field[0].equals("开机时长")) values.put("运行时间",value); }
         body.addView(sectionTitle("硬件状态",accent()));
         MaterialCardView status=card();LinearLayout metrics=column(18);status.addView(metrics);body.addView(status);
         usage(metrics,"运行内存"); usage(metrics,"数据分区"); usage(metrics,"剩余电量");
         TextView quote=label("",16,ink()); quote.setVisibility(View.GONE); values.put("quote",quote);metrics.addView(quote);
-        body.addView(infoCard(new String[][]{{"充电状态",Live.NA},{"电池温度",Live.NA},{"系统热状态",Live.NA},{"CPU 使用率",Live.NA},{"CPU0 频率",Live.NA},{"采样来源",sources.status()}}));
+        if(preview){
+            body.addView(infoCard(new String[][]{{"充电状态","放电中"},{"电池温度","32.0 °C"},{"系统热状态","正常"}}));
+            return;
+        }
+        body.addView(infoCard(new String[][]{{"充电状态",Live.NA},{"电池温度",Live.NA},{"系统热状态",Live.NA},{"整机 CPU",Live.NA},{"本应用 CPU",Live.NA},{"CPU0 频率",Live.NA},{"采样来源",sources.status()}}));
         body.addView(sectionTitle("设备详情",accent()));
         body.addView(infoCard(new String[][]{{"型号",Build.MANUFACTURER+" "+Build.MODEL},{"内核",System.getProperty("os.version","Linux")},{"分辨率",resolution()}}));
     }
@@ -370,19 +461,44 @@ public class MainActivity extends Activity {
                 {"ABI", Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown"},
                 {"屏幕密度", getResources().getDisplayMetrics().densityDpi + " dpi"},
                 {"刷新率", String.format(Locale.US, "%.1f Hz", getWindow().getWindowManager().getDefaultDisplay().getRefreshRate())},
-                {"运行时间",Live.NA},{"运行内存",Live.NA},
-                {"CPU 使用率",Live.NA},{"CPU0 频率",Live.NA},
-                {"传感器", String.valueOf(((SensorManager)getSystemService(Context.SENSOR_SERVICE)).getSensorList(Sensor.TYPE_ALL).size()) + " 个"}
+                {"运行时间",Live.NA},{"开机清醒累计",Live.NA},{"开机深睡累计",Live.NA},{"深睡占比",Live.NA},
+                {"运行内存",Live.NA},
+                {"RAM 总量",Live.NA},{"可用内存",Live.NA},{"低内存阈值",Live.NA},
+                {"整机 CPU",Live.NA},{"本应用 CPU",Live.NA},{"CPU0 频率",Live.NA}
         }));
+        MaterialCardView sensors=infoCard(new String[][]{{"传感器",Live.NA}});
+        sensors.setOnClickListener(v->showSensors());body.addView(sensors);
+        body.addView(infoCard(new String[][]{{"蜂窝信号",Live.NA}}));
+        body.addView(sectionTitle("启动与权限",accent()));
+        body.addView(infoCard(new String[][]{
+            {"Bootloader",BootStatus.UNKNOWN},{"Verified Boot",BootStatus.UNKNOWN},
+            {"SELinux",BootStatus.UNKNOWN},{"su 文件",BootStatus.UNKNOWN},
+            {"Root 会话",BootStatus.rootSession(sources.effective())},{"Shizuku",BootStatus.UNKNOWN}
+        },"Root 会话未连接或 su 不可见，不代表设备未 Root。"));
         body.addView(sectionTitle("处理器与图形",accent()));
-        body.addView(infoCard(new String[][]{{"采样来源",sources.status()},{"GPU 频率",Live.NA},{"GPU 负载",Live.NA}}));
+        body.addView(infoCard(new String[][]{{"采样来源",sources.status()},{"GPU 厂商",Live.NA},{"渲染器",Live.NA},
+                {"OpenGL ES",Live.NA},{"GPU 频率",Live.NA},{"GPU 负载",Live.NA}}));
+        body.addView(infoCard(new String[][]{{"Vulkan API",Live.NA},{"Vulkan 设备",Live.NA},
+                {"驱动版本",Live.NA},{"设备扩展",Live.NA}},
+                "首个 Vulkan 物理设备 · 点驱动版本查看原值，点设备扩展搜索列表。系统声明仅作 API 兜底。"));
+        ((View)values.get("驱动版本").getParent()).setOnClickListener(v->graphics.driver(this));
+        ((View)values.get("设备扩展").getParent()).setOnClickListener(v->graphics.extensions(this));
+        body.addView(sectionTitle("CPU 频率趋势",accent()));
+        body.addView(infoCard(new String[][]{{"最高频率分组",Live.NA},{"当前最高频率",Live.NA},{"有效样本平均",Live.NA}},
+                "按各核上限分组。下图为可读核心当前最高频率，横轴为距最新采样的秒数。最近 30 次，缺测不连线、不计入平均。"));
+        MaterialCardView plot=card();
+        trend=new FrequencyTrend(this,groupColor("CPU0 频率"),muted());
+        plot.addView(trend,new FrameLayout.LayoutParams(-1,dp(158)));body.addView(plot);
         body.addView(sectionTitle("各核心 · 负载与频率",accent()));
         MaterialCardView cores=card();TextView lines=label("采样中…",14,ink());lines.setPadding(dp(16),dp(16),dp(16),dp(16));
         lines.setLineSpacing(dp(3),1);values.put("核列表",lines);cores.addView(lines);body.addView(cores);
         body.addView(sectionTitle("热区 · 同类最高读数",accent()));
         body.addView(infoCard(new String[][]{{"CPU 热区",Live.NA},{"GPU 热区",Live.NA},{"SoC 热区",Live.NA}}));
         body.addView(sectionTitle("电池与温度", accent()));
-        body.addView(infoCard(new String[][]{{"剩余电量",Live.NA},{"电池温度",Live.NA},{"充电状态",Live.NA},{"系统热状态",Live.NA},{"循环次数",Live.NA},{"满充容量",Live.NA},{"设计容量",Live.NA}}));
+        body.addView(infoCard(new String[][]{{"剩余电量",Live.NA},{"电池温度",Live.NA},{"充电状态",Live.NA},
+                {"电池电流",Live.NA},{"电池电压",Live.NA},{"估计功率",Live.NA},
+                {"系统热状态",Live.NA},{"循环次数",Live.NA},{"满充容量",Live.NA},{"设计容量",Live.NA}},
+                "电池端估算：瞬时电流 × 最近上报电压。保留系统符号，正值充入、负值放出。"));
         body.addView(sectionTitle("存储",accent()));
         body.addView(infoCard(new String[][]{{"数据分区",Live.NA},{"可用空间",Live.NA},{"Swap 已用",Live.NA},{"ZRAM0 实占",Live.NA}}));
     }
@@ -427,19 +543,32 @@ public class MainActivity extends Activity {
     private void usage(LinearLayout box,String title){
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(label(title,14,ink()),new LinearLayout.LayoutParams(0,-2,1));
-        TextView reading=label(Live.NA,13,accent()); row.addView(reading); box.addView(row);
+        TextView reading=label(Live.NA,13,groupColor(title)); row.addView(reading); box.addView(row);
         values.put(title,reading);
-        LinearProgressIndicator track=new LinearProgressIndicator(this);track.setTrackThickness(dp(7));track.setTrackCornerRadius(dp(4));track.setIndicatorColor(accent());track.setTrackColor(tint(.13f));bars.put(title,track);track.setVisibility(View.INVISIBLE);
+        LinearProgressIndicator track=new LinearProgressIndicator(this);track.setTrackThickness(dp(7));track.setTrackCornerRadius(dp(4));track.setIndicatorColor(look.style.bar(dark,ThemeBook.group(title)));track.setTrackColor(ThemeBook.mix(surface(),groupColor(title),.12f));bars.put(title,track);track.setVisibility(View.INVISIBLE);
         LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,dp(7));size.setMargins(0,dp(6),0,title.equals("剩余电量")?dp(3):dp(16));box.addView(track,size);
     }
-    private TextView sectionTitle(String title, int color) { TextView t = label("✦ " + title, 16, color); t.setTypeface(null, 1); t.setPadding(0, dp(20), 0, dp(8)); return t; }
-    private MaterialCardView infoCard(String[][] rows) {
+    private TextView sectionTitle(String title, int ignored){
+        TextView t=label("✦ "+title,16,groupColor(title));t.setTypeface(null,1);
+        if(hasWall()){
+            t.setBackground(fill(ColorUtils.setAlphaComponent(surface(),238),14));t.setPadding(dp(10),dp(5),dp(10),dp(5));
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.setMargins(0,dp(14),0,dp(7));t.setLayoutParams(p);
+        }else t.setPadding(0,dp(20),0,dp(8));
+        return t;
+    }
+    private MaterialCardView infoCard(String[][] rows) {return infoCard(rows,null);}
+    private MaterialCardView infoCard(String[][] rows,String note) {
         MaterialCardView card = card(); LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(16), dp(8), dp(16), dp(8));
-        for (String[] row : rows) { LinearLayout line = new LinearLayout(this); line.setGravity(Gravity.CENTER_VERTICAL); line.setMinimumHeight(dp(42)); line.addView(label(row[0], 14, accent()), new LinearLayout.LayoutParams(0, -2, 1)); TextView value = label(row[1], 14, ink()); values.put(row[0],value); value.setGravity(Gravity.END); line.addView(value, new LinearLayout.LayoutParams(0, -2, 2)); box.addView(line); }
+        for (String[] row : rows) { LinearLayout line = new LinearLayout(this); line.setGravity(Gravity.CENTER_VERTICAL); line.setMinimumHeight(dp(42)); line.addView(label(row[0], 14, groupColor(row[0])), new LinearLayout.LayoutParams(0, -2, 1)); TextView value = label(row[1], 14, ink()); values.put(row[0],value); value.setGravity(Gravity.END); line.addView(value, new LinearLayout.LayoutParams(0, -2, 2)); box.addView(line); }
+        if(note!=null)box.addView(label(note,12,muted()));
         card.addView(box); return card;
     }
     private String resolution() { android.util.DisplayMetrics m = getResources().getDisplayMetrics(); return m.widthPixels + " × " + m.heightPixels + " px"; }
     private void show(String key,String text){
+        if("CPU 使用率".equals(key)){
+            key="整机 CPU";
+            if(Live.NA.equals(text)||"读取失败".equals(text))text="受限或不可用";
+        }
         TextView v=values.get(key);
         if(v!=null && !text.contentEquals(v.getText()))v.setText(text);
     }
@@ -459,7 +588,50 @@ public class MainActivity extends Activity {
         if(line.isEmpty())line=getPreferences(0).getString("quote"+Live.quote(hour,-1,-1,-1),"");
         show("quote",line);v.setVisibility(line.isEmpty()?View.GONE:View.VISIBLE);
     }
+    private FrequencyTrend trend;
+    private final GraphicsDetails graphics = new GraphicsDetails();
+    private void showVulkan(VulkanStats v){
+        graphics.stats=v;
+        show("Vulkan API",v.api);show("Vulkan 设备",v.device);
+        show("驱动版本",v.driver+(Live.NA.equals(v.driver)?"":" ›"));
+        show("设备扩展",v.extensions+(v.entries==null?"":" ›"));
+        graphics.refresh();
+    }
+    private void clearTrend(){
+        if(trend!=null){trend.clear();show("有效样本平均",Live.NA);}
+    }
+    private void addTrend(long ms,long khz){
+        if(trend!=null){trend.add(ms,khz);show("有效样本平均",trend.average());}
+    }
+    private int batteryMv=-1;
+    private long batteryUa=Long.MIN_VALUE;
+    private String sensorDetails;
+    private android.app.Dialog sensorDialog;
+    private void showSensors(){
+        if(!resumed || page!=4 || sensorDialog!=null)return;
+        sensorDialog=new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("传感器明细").setMessage(sensorDetails==null?Live.NA:sensorDetails)
+                .setPositiveButton("关闭",null).setOnDismissListener(d->{if(sensorDialog==d)sensorDialog=null;}).show();
+    }
+    private void readSensors(ScheduledExecutorService session){
+        try{
+            java.util.List<Sensor> sensors=getSystemService(SensorManager.class).getSensorList(Sensor.TYPE_ALL);
+            java.util.StringJoiner entries=new java.util.StringJoiner("\n\n");
+            for(Sensor s:sensors){
+                if(Thread.currentThread().isInterrupted())return;
+                entries.add(s.getName()+"\n"+s.getVendor()+" · v"+s.getVersion()+"\n"+s.getStringType()+" (#"+s.getType()+")");
+            }
+            int count=sensors.size();String text=count==0?"未列出可见传感器":entries.toString();
+            deliver(session,()->{sensorDetails=text;show("传感器",count+" 个 · 查看明细 ›");});
+        }catch(RuntimeException ignored){deliver(session,()->show("传感器",Live.NA));}
+    }
+    private void showPower(){
+        show("电池电流",HardwareStats.current(batteryUa));
+        show("电池电压",HardwareStats.voltage(batteryMv));
+        show("估计功率",HardwareStats.power(batteryUa,batteryMv));
+    }
     private void battery(Intent i){
+        if(page==4){batteryMv=i==null?-1:i.getIntExtra(BatteryManager.EXTRA_VOLTAGE,-1);showPower();}
         int l=i==null?-1:i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
         int scale=i==null?0:i.getIntExtra(BatteryManager.EXTRA_SCALE,0);
         level=l>=0 && l<=scale && scale>0?(int)Math.round(100d*l/scale):-1;
@@ -472,12 +644,25 @@ public class MainActivity extends Activity {
     }
     private void refreshHome(){if(sampler!=null)tick();}
     private void tick(){
-        long seconds=android.os.SystemClock.elapsedRealtime()/1000;
-        show("运行时间",String.format(Locale.US,"%d 小时 %02d 分 %02d 秒",seconds/3600,seconds/60%60,seconds%60));
-        if(page==1)show("clock",android.text.format.DateFormat.format(android.text.format.DateFormat.is24HourFormat(this)?"HH\nmm":"hh\nmm",System.currentTimeMillis()).toString());
+        // Sample both clocks together, without a Binder call or UI work in between.
+        long uptime=android.os.SystemClock.uptimeMillis();
+        long elapsed=android.os.SystemClock.elapsedRealtime();
+        show("运行时间",HardwareStats.duration(elapsed));
+        if(page==4){
+            show("开机清醒累计",HardwareStats.duration(uptime));
+            show("开机深睡累计",HardwareStats.sleep(elapsed,uptime));
+            show("深睡占比",HardwareStats.sleepRatio(elapsed,uptime));
+        }
+        if(page==1 && look.pane.clock!=PaneStyle.HIDDEN)show("clock",clockTime());
         ActivityManager.MemoryInfo ram=new ActivityManager.MemoryInfo();
         try{getSystemService(ActivityManager.class).getMemoryInfo(ram);meter("运行内存",ram.totalMem-ram.availMem,ram.totalMem);}
-        catch(RuntimeException e){meter("运行内存",-1,0);}
+        catch(RuntimeException e){meter("运行内存",-1,0);ram.totalMem=0;}
+        if(page==4){
+            boolean valid=ram.totalMem>0;
+            show("RAM 总量",valid?HardwareStats.memory(ram.totalMem):Live.NA);
+            show("可用内存",valid && ram.availMem<=ram.totalMem?HardwareStats.memory(ram.availMem):Live.NA);
+            show("低内存阈值",valid?HardwareStats.memory(ram.threshold):Live.NA);
+        }
         heat=-1;
         if(Build.VERSION.SDK_INT>=29)try{heat=getSystemService(PowerManager.class).getCurrentThermalStatus();}catch(RuntimeException ignored){}
         String[] names={"正常","轻微","中等","严重","危急","紧急","关机"};
@@ -488,9 +673,73 @@ public class MainActivity extends Activity {
         if(sampler==null)return;
         tick();ui.postDelayed(this,2000);
     }};
+    // Cache only within this foreground interval. Never queue command waits on the CPU sampler.
+    private BootStatus boot;
+    private ScheduledExecutorService detailIO;
+    private void showBoot(BootStatus state){
+        show("Bootloader",state.loader);show("Verified Boot",state.verified);
+        showPolicy();show("su 文件",state.su);
+    }
+    private static String shizukuStatus(){
+        Boolean binder=null,granted=null;
+        try{
+            binder=rikka.shizuku.Shizuku.pingBinder();
+            if(binder){
+                int result=rikka.shizuku.Shizuku.checkSelfPermission();
+                if(result==android.content.pm.PackageManager.PERMISSION_GRANTED)granted=true;
+                else if(result==android.content.pm.PackageManager.PERMISSION_DENIED)granted=false;
+            }
+        }catch(RuntimeException ignored){ /* Preserve a successful ping if permission is unavailable. */ }
+        return BootStatus.shizuku(binder,granted);
+    }
+    private void startDetails(ScheduledExecutorService session){
+        show("Root 会话",BootStatus.rootSession(sources.effective()));
+        show("Shizuku",BootStatus.UNKNOWN);
+        detailIO=Executors.newScheduledThreadPool(2);
+        clearTrend();
+        showVulkan(VulkanStats.declared(0));
+        detailIO.execute(()->{
+            VulkanStats fallback=VulkanProbe.declared(getPackageManager());
+            deliver(session,()->showVulkan(fallback));
+            VulkanStats physical=VulkanProbe.query();
+            if(physical!=null)deliver(session,()->showVulkan(physical));
+        });
+        for(String key:new String[]{"GPU 厂商","渲染器","OpenGL ES","传感器","核列表","最高频率分组","当前最高频率"})show(key,"读取中…");
+        detailIO.execute(()->readSensors(session));
+        detailIO.execute(()->{
+            GpuInfo gpu=GpuInfo.read();
+            deliver(session,()->{graphics.gl=gpu;graphics.refresh();show("GPU 厂商",gpu.vendor);show("渲染器",gpu.renderer);show("OpenGL ES",gpu.version);});
+        });
+        session.scheduleWithFixedDelay(()->{
+            long raw=Long.MIN_VALUE;
+            try{raw=getSystemService(BatteryManager.class).getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);}
+            catch(RuntimeException ignored){}
+            final long ua=raw;
+            deliver(session,()->{batteryUa=ua;showPower();});
+        },0,2,TimeUnit.SECONDS);
+        if(boot!=null)showBoot(boot);
+        else{
+            showPolicy();
+            for(String key:new String[]{"Bootloader","Verified Boot","su 文件"})show(key,"读取中…");
+            detailIO.execute(()->{
+                BootStatus state=BootReader.read();
+                deliver(session,()->{boot=state;showBoot(state);});
+            });
+        }
+        detailIO.scheduleWithFixedDelay(()->{
+            String status=shizukuStatus();
+            deliver(session,()->show("Shizuku",status));
+        },0,3,TimeUnit.SECONDS);
+    }
     private void startLiveUpdates(){
         if(!resumed || (page!=1 && page!=4) || sampler!=null)return;
         ScheduledExecutorService session=sampler=Executors.newSingleThreadScheduledExecutor();
+        if(page==4){startDetails(session);cell=new CellWatch(this,s->{if(session==sampler)show("蜂窝信号",s);});}
+        Readings process=new Readings();show("本应用 CPU","采样中…");
+        session.scheduleWithFixedDelay(()->{
+            String value=process.sample(android.os.SystemClock.uptimeMillis(),android.os.Process.getElapsedCpuTime());
+            deliver(session,()->show("本应用 CPU",value));
+        },0,2,TimeUnit.SECONDS);
         batteryReceiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
             if(sampler==session)battery(i);
         }};
@@ -502,18 +751,38 @@ public class MainActivity extends Activity {
         session.scheduleWithFixedDelay(new Runnable(){
             private Metrics stats=new Metrics();
             private int last=-1;
+            private Object origin;
             public void run(){
                 try{
-                    Sources.Frame frame=sources.read();if(frame==null)return;
-                    if(last!=frame.source){stats=new Metrics();last=frame.source;}
+                    Sources.Frame frame=sources.read();
+                    long sampledAt=android.os.SystemClock.elapsedRealtime();
+                    if(frame==null){deliver(session,()->addTrend(sampledAt,-1));return;}
+                    if(last!=frame.source||origin!=frame.origin){stats=new Metrics();last=frame.source;origin=frame.origin;}
                     Metrics.Sample result=stats.parse(frame.text);
+                    // Keep the app-side fallback for missing fields in a fixed Root frame.
+                    if(frame.source==2 && (Live.NA.equals(result.value("GPU 频率")) || Live.NA.equals(result.value("GPU 负载"))))
+                        LocalProbe.supplementGpu(result);
                     deliver(session,()->{
-                        if(frame.source!=sources.effective())return;
+                        if(!sources.accepts(frame)){addTrend(sampledAt,-1);return;}
+                        if(page==4){
+                            if(displayedFrame==null || displayedFrame.source!=frame.source || displayedFrame.origin!=frame.origin)clearTrend();
+                            addTrend(sampledAt,result.peakCurrentKhz);
+                        }
+                        displayedFrame=frame;
                         for(java.util.Map.Entry<String,String> e:result.fields.entrySet())show(e.getKey(),e.getValue());
                         show("核列表",result.cores.isEmpty()?"未提供逐核数据":android.text.TextUtils.join("\n\n",result.cores));
                         show("采样来源",sources.status());
                     });
-                }catch(RuntimeException e){deliver(session,()->show("CPU 使用率","读取失败"));}
+                }catch(RuntimeException e){
+                    long failedAt=android.os.SystemClock.elapsedRealtime();
+                    deliver(session,()->{
+                        show("CPU 使用率","读取失败");
+                        if(page==4){
+                            addTrend(failedAt,-1);
+                            for(String key:new String[]{"CPU0 频率","当前最高频率","最高频率分组","核列表","GPU 频率","GPU 负载"})show(key,Live.NA);
+                        }
+                    });
+                }
             }
         },0,2,TimeUnit.SECONDS);
         session.scheduleWithFixedDelay(()->{
@@ -527,11 +796,35 @@ public class MainActivity extends Activity {
     private synchronized void deliver(ScheduledExecutorService session,Runnable task){
         if(!session.isShutdown())ui.post(()->{if(sampler==session)task.run();});
     }
+    private CellWatch cell;
     private synchronized void stopLiveUpdates(){
+        graphics.clear();
+        if(sensorDialog!=null){sensorDialog.dismiss();sensorDialog=null;}
+        sensorDetails=null;batteryUa=Long.MIN_VALUE;batteryMv=-1;
+        clearTrend();
+        if(cell!=null){cell.close();cell=null;show("蜂窝信号",Live.NA);}
         if(sampler!=null){sampler.shutdownNow();sampler=null;}
+        if(detailIO!=null){detailIO.shutdownNow();detailIO=null;}
         ui.removeCallbacksAndMessages(null);
         if(batteryReceiver!=null){unregisterReceiver(batteryReceiver);batteryReceiver=null;}
     }
-    void choosePortrait() { Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("image/*"); i.addCategory(Intent.CATEGORY_OPENABLE); startActivityForResult(i, PICK_IMAGE); }
-    @Override protected void onActivityResult(int request, int result, Intent data) { super.onActivityResult(request, result, data); if (request == PICK_IMAGE && result == RESULT_OK && data != null && data.getData() != null) { portraitUri = data.getData(); try { getContentResolver().takePersistableUriPermission(portraitUri, data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {} getPreferences(0).edit().putString("portrait", portraitUri.toString()).apply(); if(page==3)redrawSettings();else build(); } }
+    void managePortraits(){workshop.manage(null);}
+    void portraitChanged(){portraitUri=ThemeArt.uri(getPreferences(0).getString("portrait",null));build();}
+    void portraitThumb(ImageView v){workshop.images.load(look.portrait(),180,b->{if(b!=null)v.setImageBitmap(b);});}
+    void choosePortrait() { Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("image/*"); i.addCategory(Intent.CATEGORY_OPENABLE); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);try{startActivityForResult(i, PICK_IMAGE);}catch(RuntimeException ex){Toast.makeText(this,"未找到图片选择器",Toast.LENGTH_SHORT).show();} }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(workshop.picked(request,result,data))return;
+        if(request!=PICK_IMAGE || result!=RESULT_OK || data==null || data.getData()==null)return;
+        Uri next=data.getData();
+        workshop.images.load(next,960,image->{
+            if(isFinishing()||isDestroyed())return;
+            if(image==null||!Portraits.local(next.toString())){Toast.makeText(this,"图片不可读，未收藏",Toast.LENGTH_SHORT).show();return;}
+            try{getContentResolver().takePersistableUriPermission(next,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+            catch(RuntimeException e){Toast.makeText(this,"请从本机文件中选择可长期读取的图片",Toast.LENGTH_SHORT).show();return;}
+            java.util.Set<String> items=Portraits.library(getPreferences(0).getAll());items.add(next.toString());
+            getPreferences(0).edit().putStringSet(Portraits.LIB,items).apply();
+            if(resumed)managePortraits();
+        });
+    }
 }
