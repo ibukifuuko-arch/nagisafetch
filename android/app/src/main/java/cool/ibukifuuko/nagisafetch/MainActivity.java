@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private boolean preview;
     boolean themeDark(){return dark;}
     void openWorkshop(){if(page!=2)showTab(2,true);}
+    void openAbout(){startActivity(new Intent(this,AboutActivity.class));}
     void themeRemoved(){themeIndex=workshop.saved();build();}
     void acceptTheme(int index){
         themeIndex=index;page=1;build();
