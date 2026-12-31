@@ -272,7 +272,7 @@ public final class AboutActivity extends Activity {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
             versionLabel.setText("版本 " + info.versionName + "（" + info.getLongVersionCode() + "）");
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
             versionLabel.setText("版本信息不可用");
         }
     }
@@ -280,7 +280,7 @@ public final class AboutActivity extends Activity {
     private long versionCode() {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
             return 0;
         }
     }
