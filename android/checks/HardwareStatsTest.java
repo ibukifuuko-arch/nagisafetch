@@ -2,11 +2,28 @@ package cool.ibukifuuko.nagisafetch;
 
 public final class HardwareStatsTest {
     public static void main(String[] args) {
-        assert HardwareStats.current(-1250000).equals("-1250.000 mA");
+        assert HardwareStats.current(-1250000).equals("-1250 mA");
+        assert HardwareStats.current(1079000).equals("1079 mA");
         assert HardwareStats.voltage(4120).equals("4.120 V");
         assert HardwareStats.power(-1250000, 4120).equals("-5.15 W");
         assert HardwareStats.power(2500000, 4000).equals("10.00 W");
         assert HardwareStats.power(0, 4000).equals("0.00 W");
+        // Vendor HALs that sign charging current negative must be normalised.
+        int sign = HardwareStats.convention(1, -1079000, 2);
+        assert sign == -1;
+        assert HardwareStats.current(HardwareStats.oriented(-1079000, sign)).equals("1079 mA");
+        assert HardwareStats.power(HardwareStats.oriented(-1079000, sign), 4439).equals("4.79 W");
+        assert HardwareStats.oriented(820000, sign) == -820000;
+        assert HardwareStats.convention(sign, 820000, 3) == -1;
+        assert HardwareStats.convention(sign, 900000, 2) == 1;
+        assert HardwareStats.convention(1, 1079000, 2) == 1;
+        assert HardwareStats.convention(-1, 820000, 3) == -1;
+        for (int status : new int[]{-1, 0, 1, 4, 5}) {
+            assert HardwareStats.convention(-1, -1079000, status) == -1;
+        }
+        assert HardwareStats.convention(1, 0, 2) == 1;
+        assert HardwareStats.convention(1, Long.MIN_VALUE, 2) == 1;
+        assert HardwareStats.oriented(Long.MIN_VALUE, -1) == Long.MIN_VALUE;
         for (long ua : new long[]{Long.MIN_VALUE, Long.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, -1}) {
             assert Live.NA.equals(HardwareStats.current(ua));
             assert Live.NA.equals(HardwareStats.power(ua, 4100));

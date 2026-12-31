@@ -1,6 +1,6 @@
 # NagisaFetch for Android
 
-0.9.2-beta5 (23) · Android 8.0 起，compile/target 35。Java、Android Views、Material 3。应用 ID 不变。
+0.9.2-beta6 (24) · Android 8.0 起，compile/target 35。Java、Android Views、Material 3。应用 ID 不变。
 
 详情 → 处理器与图形：每次进入详情的前台会话后台查询一次系统 Vulkan，展示首个物理设备的 API、设备名、厂商驱动版本（无符号十进制原值）及设备扩展数。点驱动版本看 GPU、完整 GL_VERSION、API、十进制与十六进制原值；仅 ARM Mali 的两端厂商、设备名与版本标记均通过核对时补充 rXpY。点设备扩展搜索名称和 specVersion，数量以成功返回的完整列表为准，枚举失败不显示部分结果。失败时只用 Android FeatureInfo 的 Vulkan 硬件版本并标注「系统声明」，不从 OpenGL ES 推断。使用 Maven Central 的 `net.java.dev.jna:jna:5.17.0@aar`，无需 NDK，支持 arm64-v8a、armeabi-v7a、x86_64、x86。首次构建需缓存此 AAR，之后可离线构建。
 
@@ -18,7 +18,7 @@
 
 设置 → 监测与权限 → 采样方式。默认普通，无须授权。Shizuku 需用户先启动服务并授权（无线调试或 ADB 等）；Root 选择并确认后请求 su，使用只读固定脚本，不接收外部命令。两者均可拒绝。仅在所选方式手动连接成功后自动恢复；升级前没有成功记录时，请点「立即重试」并确认一次。临时失败按 2、4、8、16、32 秒退避，最多自动重试五次。握手不清零计数；持续稳定采样至少 30 秒且至少三次正常采样才清零。单次超时继续等待同一帧，连续三次超时断开。拒绝授权或重试耗尽后改用普通采样，可手动重试或切回普通。Root 是否再次弹窗取决于权限管理器；连接后有一次测试读取，首页/详情可见时约每两秒采样，存储约每三十秒。切到后台停止采样，Activity 停止时断开增强会话；再次进入前台时仅按上述条件恢复。切换普通模式不会撤销管理器已保存的授权。增强授权范围大于应用实际读取的指标，只在信任构建来源时启用。
 
-CPU 使用率由 /proc/stat 两次有效采样求差，idle、iowait 计为空闲；当前频率及硬件范围来自 cpufreq。GPU 频率按来源优先显示 gpufreqv2 的 GPU REALOPP FmeterFreq、GED 索引后的 kHz、GPU OPP Freq、带单位的当前 GPU 时钟，最后回退到 KGSL 或 GPU/Mali devfreq（Hz）。GED 负载取 loading/blocked/idle 首列；保留零值，不将频率换算为负载。普通和 Shizuku 共用读取逻辑，Root 固定只读帧增加 GED、13000000.mali 和 gpufreq_status 前 12 行的 GPU 字段，复用解析，缺项由普通进程补读；热区按名称匹配最高温，电池温度来自系统广播。满充和设计容量按标准电源节点 μAh 换算，不是实时剩余电量。ZRAM0 为 mm_stat 第三个字段。机型、内核及权限不同，无法保证所有节点可用。MT6878 不区分具体商业后缀。
+CPU 使用率由 /proc/stat 两次有效采样求差，idle、iowait 计为空闲；当前频率及硬件范围来自 cpufreq。GPU 频率按来源优先显示 gpufreqv2 的 GPU REALOPP FmeterFreq、GED 索引后的 kHz、GPU OPP Freq、带单位的当前 GPU 时钟，最后回退到 KGSL 或 GPU/Mali devfreq（Hz）。GED 负载取 loading/blocked/idle 首列；保留零值，不将频率换算为负载。普通和 Shizuku 共用读取逻辑，Root 固定只读帧增加 GED、13000000.mali 和 gpufreq_status 前 12 行的 GPU 字段，复用解析，缺项由普通进程补读；热区按名称匹配最高温，电池温度来自系统广播。电池电流读系统即时值，AOSP 约定充入为正，但部分厂商 HAL（如联发科）反过来；显示时按充电中必须为正、放电中必须为负反推该机约定并沿用，未知状态不猜，改为整数 mA。满充和设计容量按标准电源节点 μAh 换算，不是实时剩余电量。ZRAM0 为 mm_stat 第三个字段。机型、内核及权限不同，无法保证所有节点可用。MT6878 不区分具体商业后缀。
 
 构建：JDK 17，Gradle 8.10.2，SDK 35。用 Android Studio 打开本目录，或在本目录运行 `gradle :app:assembleDebug`。云端测试流程见仓库根目录 `.ci/Android.md`，签名仅在本地完成。
 

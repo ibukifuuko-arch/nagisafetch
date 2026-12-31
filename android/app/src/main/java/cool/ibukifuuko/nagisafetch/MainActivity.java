@@ -499,7 +499,7 @@ public class MainActivity extends Activity {
         body.addView(infoCard(new String[][]{{"剩余电量",Live.NA},{"电池温度",Live.NA},{"充电状态",Live.NA},
                 {"电池电流",Live.NA},{"电池电压",Live.NA},{"估计功率",Live.NA},
                 {"系统热状态",Live.NA},{"循环次数",Live.NA},{"满充容量",Live.NA},{"设计容量",Live.NA}},
-                "电池端估算：瞬时电流 × 最近上报电压。保留系统符号，正值充入、负值放出。"));
+                "电池端估算：瞬时电流 × 最近上报电压。符号已按充电状态校正，正值充入、负值放出。"));
         body.addView(sectionTitle("存储",accent()));
         body.addView(infoCard(new String[][]{{"数据分区",Live.NA},{"可用空间",Live.NA},{"Swap 已用",Live.NA},{"ZRAM0 实占",Live.NA}}));
     }
@@ -606,6 +606,8 @@ public class MainActivity extends Activity {
     }
     private int batteryMv=-1;
     private long batteryUa=Long.MIN_VALUE;
+    private volatile int batteryStatus=-1;
+    private int batterySign=1;
     private String sensorDetails;
     private android.app.Dialog sensorDialog;
     private void showSensors(){
@@ -627,11 +629,16 @@ public class MainActivity extends Activity {
         }catch(RuntimeException ignored){deliver(session,()->show("传感器",Live.NA));}
     }
     private void showPower(){
-        show("电池电流",HardwareStats.current(batteryUa));
+        long ua=HardwareStats.oriented(batteryUa,batterySign);
+        show("电池电流",HardwareStats.current(ua));
         show("电池电压",HardwareStats.voltage(batteryMv));
-        show("估计功率",HardwareStats.power(batteryUa,batteryMv));
+        show("估计功率",HardwareStats.power(ua,batteryMv));
     }
     private void battery(Intent i){
+        int status=i==null?-1:i.getIntExtra(BatteryManager.EXTRA_STATUS,-1);
+        if(status>=0)batteryStatus=status;
+        int sign=HardwareStats.convention(batterySign,batteryUa,status);
+        if(sign!=batterySign){batterySign=sign;if(page==4)showPower();}
         if(page==4){batteryMv=i==null?-1:i.getIntExtra(BatteryManager.EXTRA_VOLTAGE,-1);showPower();}
         int l=i==null?-1:i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);
         int scale=i==null?0:i.getIntExtra(BatteryManager.EXTRA_SCALE,0);
@@ -639,7 +646,6 @@ public class MainActivity extends Activity {
         meter("剩余电量",level,100);
         temp=i==null?Integer.MIN_VALUE:i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
         show("电池温度",temp==Integer.MIN_VALUE?Live.NA:String.format(Locale.US,"%.1f °C",temp/10d));
-        int status=i==null?-1:i.getIntExtra(BatteryManager.EXTRA_STATUS,-1);
         String[] states={Live.NA,Live.NA,"充电中","放电中","未充电","已充满"};
         show("充电状态",status>=0 && status<states.length?states[status]:Live.NA);dialogue();
     }
@@ -716,7 +722,7 @@ public class MainActivity extends Activity {
             try{raw=getSystemService(BatteryManager.class).getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);}
             catch(RuntimeException ignored){}
             final long ua=raw;
-            deliver(session,()->{batteryUa=ua;showPower();});
+            deliver(session,()->{batteryUa=ua;batterySign=HardwareStats.convention(batterySign,ua,batteryStatus);showPower();});
         },0,2,TimeUnit.SECONDS);
         if(boot!=null)showBoot(boot);
         else{
@@ -801,7 +807,7 @@ public class MainActivity extends Activity {
     private synchronized void stopLiveUpdates(){
         graphics.clear();
         if(sensorDialog!=null){sensorDialog.dismiss();sensorDialog=null;}
-        sensorDetails=null;batteryUa=Long.MIN_VALUE;batteryMv=-1;
+        sensorDetails=null;batteryUa=Long.MIN_VALUE;batteryMv=-1;batteryStatus=-1;batterySign=1;
         clearTrend();
         if(cell!=null){cell.close();cell=null;show("蜂窝信号",Live.NA);}
         if(sampler!=null){sampler.shutdownNow();sampler=null;}

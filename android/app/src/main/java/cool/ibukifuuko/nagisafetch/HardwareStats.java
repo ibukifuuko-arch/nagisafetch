@@ -12,8 +12,23 @@ final class HardwareStats {
     private static boolean validVoltage(int mv) {
         return mv > 0 && mv != Integer.MAX_VALUE;
     }
+    /** AOSP signs current into the battery positive; some vendor HALs invert it. */
+    private static long flip(long ua) {
+        return validCurrent(ua) ? -ua : ua;
+    }
+    /** Learns this device's sign convention from a sample whose direction is known. */
+    static int convention(int known, long ua, int status) {
+        if (!validCurrent(ua) || ua == 0) return known;
+        if (status == 2) return ua > 0 ? 1 : -1;  // BATTERY_STATUS_CHARGING: current flows in
+        if (status == 3) return ua > 0 ? -1 : 1;  // BATTERY_STATUS_DISCHARGING: current flows out
+        return known;
+    }
+    /** Applies the learned convention, so positive always means charging. */
+    static long oriented(long ua, int convention) {
+        return convention < 0 ? flip(ua) : ua;
+    }
     static String current(long ua) {
-        return validCurrent(ua) ? String.format(Locale.US, "%.3f mA", ua / 1000d) : Live.NA;
+        return validCurrent(ua) ? String.format(Locale.US, "%.0f mA", ua / 1000d) : Live.NA;
     }
     static String voltage(int mv) {
         return validVoltage(mv) ? String.format(Locale.US, "%.3f V", mv / 1000d) : Live.NA;
