@@ -92,7 +92,7 @@ final class SettingsPanel {
         catalog=row(probe,R.drawable.nf_bridge,"SoC 识别库",a.catalogInfo(),R.drawable.nf_arrow,this::catalogMenu);
         LinearLayout about=group(root,"其他");
         row(about,R.drawable.nf_info,"关于 NagisaFetch","版本、开源许可与在线更新",R.drawable.nf_arrow,()->a.openAbout());
-        TextView foot=text("NagisaFetch · 0.9.2-beta4 (22)",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
+        TextView foot=text("NagisaFetch · 0.9.2-beta5 (23)",12,sub);foot.setGravity(Gravity.CENTER);foot.setPadding(0,dp(22),0,dp(10));root.addView(foot);
     }
     private void addGlassSwitch(LinearLayout parent){
         LinearLayout row=box(false);row.setPadding(dp(14),dp(11),dp(12),dp(11));row.setMinimumHeight(dp(66));

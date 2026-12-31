@@ -1,6 +1,6 @@
 # NagisaFetch for Android
 
-0.9.2-beta4 (22) · Android 8.0 起，compile/target 35。Java、Android Views、Material 3。应用 ID 不变。
+0.9.2-beta5 (23) · Android 8.0 起，compile/target 35。Java、Android Views、Material 3。应用 ID 不变。
 
 详情 → 处理器与图形：每次进入详情的前台会话后台查询一次系统 Vulkan，展示首个物理设备的 API、设备名、厂商驱动版本（无符号十进制原值）及设备扩展数。点驱动版本看 GPU、完整 GL_VERSION、API、十进制与十六进制原值；仅 ARM Mali 的两端厂商、设备名与版本标记均通过核对时补充 rXpY。点设备扩展搜索名称和 specVersion，数量以成功返回的完整列表为准，枚举失败不显示部分结果。失败时只用 Android FeatureInfo 的 Vulkan 硬件版本并标注「系统声明」，不从 OpenGL ES 推断。使用 Maven Central 的 `net.java.dev.jna:jna:5.17.0@aar`，无需 NDK，支持 arm64-v8a、armeabi-v7a、x86_64、x86。首次构建需缓存此 AAR，之后可离线构建。
 
@@ -52,3 +52,4 @@ CPU 使用率由 /proc/stat 两次有效采样求差，idle、iowait 计为空�
 「检查更新」只在点击时访问 CNB，读取 `android/releases` 分支的 `update.json`，比对 versionCode。发现新版本后下载 APK，先核对大小与 SHA-256，再交给系统安装器；文件只在私有缓存目录，不写入共享存储。安装需要系统允许本应用安装未知来源的应用。
 
 清单只接受 `https` 和 `cnb.cool` 域名，字段有类型与范围校验。发布新版本时：本地签好 APK，把 `update.json` 与 `apk/NagisaFetch.apk` 推到 `android/releases` 分支即可，历史不保留旧包。校验失败或清单缺失时只提示，不会安装任何东西。调试签名只用于自测，正式分发应换用独立签名。
+关于页跟随当前主题配色、明暗、卡片圆角与间距、背景图和文字对比度；它是独立 Activity，单独读取与主界面相同的那份偏好。

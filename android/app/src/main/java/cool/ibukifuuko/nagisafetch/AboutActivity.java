@@ -43,7 +43,10 @@ public final class AboutActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private ThemeBook style;
     private boolean dark, busy;
-    private int accent, ink, muted, surface, page;
+    private int accent, ink, muted, surface, page, cardAlpha, strength;
+    private Uri wall;
+    private ThemeArt images;
+    private PaneStyle pane;
     private LinearLayout content;
     private TextView versionLabel, updateStatus;
     private LinearProgressIndicator progress;
@@ -54,23 +57,36 @@ public final class AboutActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        SharedPreferences prefs = getPreferences(0);
+        // Activity#getPreferences is per subclass: read the same file the main screen writes.
+        SharedPreferences prefs = getSharedPreferences("MainActivity", MODE_PRIVATE);
+        if (!prefs.contains("theme") && !prefs.contains("themeId")) prefs = getPreferences(0);
         int appearance = prefs.getInt("appearance", prefs.contains("dark") ? (prefs.getBoolean("dark", false) ? 2 : 1) : 0);
         dark = appearance == 2 || (appearance == 0 && (getResources().getConfiguration().uiMode & 48) == 32);
-        style = ThemeBook.ALL[ThemeBook.resolve(prefs.getString("themeId", null), prefs.getInt("theme", 0))];
-        accent = style.color(dark, 0);
-        ink = style.ink(dark);
-        muted = ThemeBook.mix(ink, style.page(dark), .34f);
-        surface = style.surface(dark);
+        ThemeShelf shelf = new ThemeShelf(prefs.getAll());
+        int index = shelf.resolve(prefs.getString("themeId", null), prefs.getInt("theme", 0));
+        style = shelf.get(index);
+        ThemeWorkshop.Draft draft = new ThemeWorkshop.Draft(index, style, prefs);
+        pane = draft.pane;
+        wall = draft.wall;
+        strength = wall == null ? 0 : draft.strength;
+        cardAlpha = pane.alpha(style, dark, strength);
+        int worst = PaneStyle.worst(style, dark, strength, cardAlpha);
+        accent = pane.text(style.color(dark, 0), dark, worst);
+        ink = pane.text(style.ink(dark), dark, worst);
+        muted = pane.text(ThemeBook.mix(ink, style.page(dark), .34f), dark, worst);
+        surface = ColorUtils.setAlphaComponent(style.surface(dark), Math.round(cardAlpha * 2.55f));
         page = style.page(dark);
+        images = new ThemeArt(this);
         Window window = getWindow();
         window.setStatusBarColor(page);
         window.setNavigationBarColor(page);
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(page));
         window.getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         build();
     }
 
     @Override protected void onDestroy() {
+        if (images != null) images.close();
         io.shutdownNow();
         super.onDestroy();
     }
@@ -95,11 +111,12 @@ public final class AboutActivity extends Activity {
     private MaterialCardView card(LinearLayout host) {
         MaterialCardView c = new MaterialCardView(this);
         c.setCardBackgroundColor(surface);
-        c.setRadius(dp(22));
+        c.setRadius(dp(pane.radius));
         c.setCardElevation(0);
-        c.setStrokeWidth(0);
+        c.setStrokeWidth(strength > 0 && pane.glass ? Math.max(1, dp(1)) : 0);
+        c.setStrokeColor(dark ? 0x33ffffff : 0x2b000000);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = dp(12);
+        p.topMargin = dp(pane.gap);
         host.addView(c, p);
         return c;
     }
@@ -168,6 +185,7 @@ public final class AboutActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setClipToPadding(false);
         content = column(18);
+        if (wall != null && strength > 0) root.setBackground(images.new Backdrop(style, dark, wall, strength));
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
