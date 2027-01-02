@@ -3,8 +3,30 @@ name: tests
 on:
   push:
     branches: ["master", "fix/**"]
+    # The Android client lives on its own branches and never touches the CLI,
+    # so a push that only moves android/ must not spin up a Python matrix.
+    paths:
+      - "nagisafetch"
+      - "nagisafetch_pkg/**"
+      - "tests/**"
+      - "examples/**"
+      - "pyproject.toml"
+      - "README.md"
+      - "LICENSE"
+      - "NOTICE"
+      - ".github/workflows/tests.yml"
   pull_request:
     branches: ["master"]
+    paths:
+      - "nagisafetch"
+      - "nagisafetch_pkg/**"
+      - "tests/**"
+      - "examples/**"
+      - "pyproject.toml"
+      - "README.md"
+      - "LICENSE"
+      - "NOTICE"
+      - ".github/workflows/tests.yml"
 
 jobs:
   unittest:

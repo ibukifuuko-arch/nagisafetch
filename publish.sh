@@ -14,19 +14,29 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 GH_REMOTE="${GH_REMOTE:-origin}"
 CNB_REMOTE="${CNB_REMOTE:-cnb}"
 
-VER="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$DIR/nagisafetch" | head -1)"
+# The packaged module owns the version; pyproject.toml reads the same attribute.
+VER="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$DIR/nagisafetch_pkg/__init__.py" | head -1)"
 TAG="v$VER"
 
 fail() { echo "错误: $*" >&2; exit 1; }
 
 [ -n "$VER" ] || fail "读不到 __version__，检查 nagisafetch 第一屏"
 
+# Only the CLI tree decides whether a release can go out. Android work lives on
+# its own branches and must never block a PyPI tag.
+CLI_PATHS=("nagisafetch" "nagisafetch_pkg" "tests" "examples" "pyproject.toml" "README.md" "LICENSE" "NOTICE")
+
+cli_dirty() {
+    git -C "$DIR" status --porcelain -- "${CLI_PATHS[@]}" 2>/dev/null
+}
+
 check() {
     echo "==> 版本 $VER（tag $TAG）"
 
-    echo "==> 工作区"
-    [ -z "$(git -C "$DIR" status --porcelain)" ] || fail "有未提交的改动，先提交再发版"
-    echo "    干净"
+    echo "==> CLI 工作区"
+    dirty="$(cli_dirty)"
+    [ -z "$dirty" ] || fail "CLI 有未提交的改动，先提交再发版:\n$dirty"
+    echo "    干净（其余目录的改动不影响 CLI 发版）"
 
     echo "==> 分支"
     BRANCH="$(git -C "$DIR" rev-parse --abbrev-ref HEAD)"

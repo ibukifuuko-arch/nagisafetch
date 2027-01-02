@@ -2,9 +2,11 @@
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
+# The version lives in nagisafetch_pkg.__version__ only; publish.sh reads the same value.
+
 [project]
 name = "nagisafetch"
-version = "1.1.3"
+dynamic = ["version"]
 description = "Zero-dependency, themeable system information tool"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -35,6 +37,9 @@ Issues = "https://github.com/ibukifuuko-arch/nagisafetch/issues"
 [tool.setuptools]
 packages = ["nagisafetch_pkg", "nagisafetch_pkg.examples"]
 include-package-data = true
+
+[tool.setuptools.dynamic]
+version = {attr = "nagisafetch_pkg.__version__"}
 
 [tool.setuptools.package-data]
 nagisafetch_pkg = ["examples/*.txt"]
